@@ -1,15 +1,18 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
 import { notifyAgent } from "../notify.ts";
 import { createAgentPool } from "./agents.ts";
 import { sandboxChildSource } from "./assets.generated.ts";
+import { createRun, runResultLimitBytes, runsRoot, updateRun, writeResult } from "./run-store.ts";
 import type { WorkflowScript } from "./source.ts";
 
 export const defaultMaxTokens = 2_000_000;
 export const runTimeoutMs = 30 * 60_000;
 export const sandboxFlags = ["--permission", "--max-old-space-size=64"];
 const maxLogs = 16;
-const maxResultLength = 6_000;
+const resultPreviewLength = 4_000;
 
 export type RunOptions = {
   paseo: PaseoApi;
@@ -17,17 +20,29 @@ export type RunOptions = {
   permissionParentId?: string | null;
   workspaceId: string;
   runId: string;
+  // Bên gọi đã gọi registerRun (để báo lỗi lưu trữ ngay cho agent) nên runWorkflow không tạo lại.
+  runRegistered?: boolean;
   workflow: WorkflowScript;
   args?: unknown;
   maxTokens?: number;
   signal: AbortSignal;
+  // Lý do huỷ (vd. bị resume thay thế) được ghi vào run thay cho "Plugin đã dừng.".
+  abortReason?: () => string | undefined;
   timeoutMs?: number;
+  cache?: Parameters<typeof createAgentPool>[0]["cache"];
+  resolveAgent?: Parameters<typeof createAgentPool>[0]["resolveAgent"];
 };
 
-type Outcome = { value: unknown } | { preview: string } | { error: string };
+type Outcome = { value: unknown } | { error: string };
+
+export function splitsPair(text: string, index: number) {
+  const high = text.charCodeAt(index - 1);
+  const low = text.charCodeAt(index);
+  return high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff;
+}
 
 function clip(text: string, limit: number) {
-  return text.length <= limit ? text : `${text.slice(0, limit)}… (đã cắt bớt)`;
+  return text.length <= limit ? text : `${text.slice(0, splitsPair(text, limit) ? limit - 1 : limit)}… (đã cắt bớt)`;
 }
 
 function executeSandbox(
@@ -41,12 +56,16 @@ function executeSandbox(
   return new Promise((resolve) => {
     let child: ChildProcess | undefined;
     let finished = false;
+    const chunks: string[] = [];
+    let resultBytes = 0;
     const finish = (outcome: Outcome) => {
       if (finished) return;
       finished = true;
       signal.removeEventListener("abort", abort);
-      child?.kill("SIGKILL");
-      resolve(outcome);
+      if (child) {
+        child.once("close", () => resolve(outcome));
+        child.kill("SIGKILL");
+      } else resolve(outcome);
     };
     const abort = () => finish({ error: getStopMessage() });
     if (signal.aborted) return abort();
@@ -71,10 +90,25 @@ function executeSandbox(
         if (message.op === "agent" && "id" in message && Number.isSafeInteger(message.id)) {
           const id = message.id;
           void agent(message).then((value) => send({ op: "result", id, value, spent: spent(), maxTokens: options.maxTokens }));
-        } else if (message.op === "done" && "value" in message) {
-          finish({ value: message.value });
-        } else if (message.op === "done" && "preview" in message && typeof message.preview === "string") {
-          finish({ preview: message.preview });
+        } else if (message.op === "done_chunk") {
+          if (!("index" in message) || message.index !== chunks.length ||
+              !("text" in message) || typeof message.text !== "string" || !message.text.length) {
+            return finish({ error: "Chunk kết quả workflow bị thiếu hoặc sai thứ tự." });
+          }
+          resultBytes += Buffer.byteLength(message.text);
+          if (resultBytes > runResultLimitBytes) {
+            return finish({ error: "Kết quả workflow vượt giới hạn 8 MiB." });
+          }
+          chunks.push(message.text);
+        } else if (message.op === "done_end") {
+          if (!("count" in message) || message.count !== chunks.length) {
+            return finish({ error: "Số lượng chunk kết quả workflow không khớp." });
+          }
+          try {
+            finish({ value: JSON.parse(chunks.join("")) });
+          } catch {
+            finish({ error: "Kết quả workflow không phải JSON hợp lệ." });
+          }
         } else if (message.op === "error" && "error" in message && typeof message.error === "string") {
           finish({ error: clip(message.error, 1600) });
         } else if ((message.op === "log" || message.op === "phase") && "text" in message && typeof message.text === "string") {
@@ -89,14 +123,25 @@ function executeSandbox(
   });
 }
 
+export function registerRun({ runId, callerId, workspaceId, workflow }: Pick<RunOptions, "runId" | "callerId" | "workspaceId" | "workflow">) {
+  return createRun({
+    runId, callerId, workspaceId, workflow: workflow.meta.name,
+    sourceHash: createHash("sha256").update(workflow.source).digest("hex"),
+  });
+}
+
 export async function runWorkflow(options: RunOptions) {
   const maxTokens = options.maxTokens ?? defaultMaxTokens;
   const timeoutMs = options.timeoutMs ?? runTimeoutMs;
   const { paseo, callerId, workflow, runId } = options;
+  if (!options.runRegistered) await registerRun(options);
   const stop = new AbortController();
   const { signal } = stop;
   let stopMessage = "Plugin đã dừng.";
-  const stopForPlugin = () => stop.abort();
+  const stopForPlugin = () => {
+    stopMessage = options.abortReason?.() ?? stopMessage;
+    stop.abort();
+  };
   options.signal.addEventListener("abort", stopForPlugin, { once: true });
   if (options.signal.aborted) stopForPlugin();
   const timer = setTimeout(() => {
@@ -111,31 +156,52 @@ export async function runWorkflow(options: RunOptions) {
     if (logs.size >= maxLogs) omittedLogs = true;
     else logs.add(entry);
   };
-  const pool = createAgentPool({ ...options, maxTokens, signal, deadline: Date.now() + timeoutMs, log });
-
+  let stats = { created: 0, spent: 0 };
+  let savings = { cached: 0, saved: 0 };
   let outcome: Outcome;
   try {
+    const pool = createAgentPool({ ...options, maxTokens, signal, deadline: Date.now() + timeoutMs, log });
     outcome = await executeSandbox(
       { ...options, maxTokens }, signal, () => stopMessage, pool.request, () => pool.stats().spent, log,
     );
+    stop.abort();
+    await pool.drain();
+    stats = pool.stats();
+    savings = pool.savings();
+  } catch (error) {
+    outcome = { error: clip(String(error), 1600) };
   } finally {
     clearTimeout(timer);
     options.signal.removeEventListener("abort", stopForPlugin);
     stop.abort();
   }
 
-  const stats = pool.stats();
+  if (options.signal.aborted) outcome = { error: options.abortReason?.() ?? "Plugin đã dừng." };
+  let result = "";
+  if ("value" in outcome) {
+    try {
+      await writeResult(runId, outcome.value);
+      const json = JSON.stringify(outcome.value);
+      const path = resolve(runsRoot(), runId, "result.json");
+      result = `${clip(json, resultPreviewLength)}\nTệp kết quả (${Buffer.byteLength(json)} byte) ${path}\nĐọc tiếp qua read_workflow_result.`;
+    } catch (error) {
+      outcome = { error: clip(`Không lưu được kết quả workflow. ${String(error)}`, 1600) };
+    }
+  }
+  await updateRun(runId, {
+    status: "value" in outcome ? "done" : options.signal.aborted ? "aborted" : "failed",
+    agents: stats.created,
+    error: "error" in outcome ? outcome.error : undefined,
+  });
   if (!options.signal.aborted) {
     const header = `Workflow "${workflow.meta.name}" (run ${runId})`;
-    const result = "preview" in outcome
-      ? `${outcome.preview}… (đã cắt bớt)`
-      : "value" in outcome ? clip(JSON.stringify(outcome.value), maxResultLength) : "";
     const summary = "error" in outcome
       ? `${header} gặp lỗi.\n${outcome.error}`
       : `${header} đã hoàn thành.\nKết quả ${result}`;
     await notifyAgent(paseo, callerId, [
       summary,
       `Đã chạy ${stats.created} agent và dùng ${stats.spent} token.`,
+      ...(options.cache ? [`${savings.cached} bước dùng cache, tiết kiệm ${savings.saved} token.`] : []),
       ...[...logs].map((entry) => `- ${entry}`),
       ...(omittedLogs ? ["- Còn log đã được cắt bớt."] : []),
     ].join("\n"), undefined, runId);
