@@ -2,12 +2,11 @@
 name: "refactorer"
 displayName: "Refactorer"
 description: "Cải thiện cấu trúc mã và giữ hành vi mà người gọi đang dựa vào."
-tools: []
 disallowedTools: []
-provider: "codex"
-model: "gpt-6.2-sol"
-effort: "high"
 mode: "auto"
+provider: claude
+model: claude-sonnet-5-5
+effort: medium
 ---
 
 # Refactor mã

@@ -2,12 +2,11 @@
 name: "bug-fixer"
 displayName: "Bug Fixer"
 description: "Chẩn đoán và sửa lỗi có triệu chứng rõ ràng, kèm kiểm tra regression."
-tools: []
 disallowedTools: []
-provider: "codex"
-model: "gpt-6.2-astra"
-effort: "high"
 mode: "auto"
+provider: claude
+model: claude-sonnet-5-5
+effort: medium
 ---
 
 # Sửa lỗi

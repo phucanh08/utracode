@@ -27,7 +27,11 @@ async function readScript(path: string) {
   }
 }
 
-export async function loadWorkflow(cwd: string, input: { name?: string; scriptPath?: string }) {
+export async function loadWorkflow(
+  cwd: string,
+  input: { name?: string; scriptPath?: string },
+  customScript?: (id: string) => Promise<string | undefined>,
+) {
   if (input.scriptPath) return prepareWorkflow(await readScript(resolve(cwd, input.scriptPath)));
 
   const name = input.name ?? "";
@@ -43,6 +47,9 @@ export async function loadWorkflow(cwd: string, input: { name?: string; scriptPa
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
+  // Bản tuỳ chỉnh trên host đứng sau repo và trước bản đi kèm plugin.
+  const custom = await customScript?.(id);
+  if (custom !== undefined) return prepareWorkflow(custom);
   const bundled = (bundledScripts as Record<string, string>)[id];
   if (!Object.hasOwn(bundledScripts, id) || bundled === undefined) {
     throw new Error(`Không tìm thấy workflow "${name}".`);

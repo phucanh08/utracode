@@ -2,12 +2,11 @@
 name: "pr-writer"
 displayName: "PR Writer"
 description: "Chuẩn bị tiêu đề, nội dung và bằng chứng kiểm chứng cho pull request."
-tools: []
 disallowedTools: []
-provider: "claude"
-model: "claude-sonnet-5-5"
-effort: "medium"
 mode: "auto"
+provider: claude
+model: claude-sonnet-5-5
+effort: medium
 ---
 
 # Chuẩn bị pull request

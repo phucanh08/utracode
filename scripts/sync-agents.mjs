@@ -1,72 +1,24 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { parse } from "yaml";
 import { z } from "zod";
+import { parseAgentFile, parseWorkerFile } from "../server/library/agent-file.ts";
 
 const agentsDirectory = new URL("../.utracode/agents/", import.meta.url);
 const modeIds = {
   codex: { default: "auto", auto: "auto-review", bypass: "full-access" },
   claude: { default: "default", auto: "auto", bypass: "bypassPermissions" },
 };
-const toolName = z.string().trim().min(1);
-const toolList = z.union([
-  z.array(toolName),
-  z.string().transform((value) => value.split(",")).pipe(z.array(toolName)),
-]).optional();
-const workerMetadata = z.strictObject({
-  name: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Phải là slug viết thường."),
-  displayName: z.string().trim().min(1).optional(),
-  description: z.string().min(1),
-  tools: toolList,
-  disallowedTools: toolList,
-});
-const profileMetadata = workerMetadata.extend({
-  provider: z.enum(["codex", "claude"], "Provider phải là codex hoặc claude."),
-  model: z.string().min(1),
-  effort: z.string().trim().min(1),
-  mode: z.enum(["bypass", "default", "auto"], "Mode phải là bypass, default hoặc auto."),
-});
-
-async function readProfile(id) {
+async function readProfile(id, template) {
   const relativePath = `${id}/AGENT.md`;
   const source = await readFile(new URL(relativePath, agentsDirectory), "utf8");
-  const parts = source.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/);
-  if (!parts?.[2].trim()) {
-    throw new Error(`.utracode/agents/${relativePath} cần có YAML metadata và nội dung hướng dẫn.`);
+  try {
+    const extraPrompt = id === "workflow-maker"
+      ? "\n\nNội dung mẫu dự phòng để lưu tệp workflow mới vào kho mã:\n\n" + template.trim()
+      : "";
+    return parseAgentFile(id, source, extraPrompt);
+  } catch (error) {
+    throw new Error(`.utracode/agents/${relativePath}: ${error.message}`, { cause: error });
   }
-  const metadata = parse(parts[1]);
-  const result = (id === "worker" ? workerMetadata : profileMetadata).safeParse(metadata);
-  if (!result.success) {
-    const details = result.error.issues.map(({ path, message }) => {
-      const field = path[0];
-      if (field && !Object.hasOwn(metadata ?? {}, field)) return `${field}: thiếu khóa bắt buộc`;
-      return path.length ? `${path.join(".")}: ${message}` : message;
-    });
-    throw new Error(`.utracode/agents/${relativePath}: ${details.join("; ")}`);
-  }
-
-  const { name, displayName, description, provider, model, effort, mode, tools, disallowedTools } = result.data;
-  const options = provider === "claude" && disallowedTools?.length ? { disallowedTools } : undefined;
-  const toolScope = id === "worker" || id === "workflow-maker" ? "Chỉ" : "Khi thao tác với kho mã, chỉ";
-  const toolInstructions = [
-    ...(tools?.length ? [`- ${toolScope} dùng công cụ tương ứng với: ${tools.join(", ")}.`] : []),
-    ...(!options && disallowedTools?.length ? [`- Không dùng công cụ tương ứng với: ${disallowedTools.join(", ")}.`] : []),
-  ];
-  return {
-    profile: {
-      id,
-      name: displayName ?? name,
-      ...(id === "worker" ? {} : {
-        provider,
-        model,
-        thinkingOptionId: effort,
-        modeId: modeIds[provider][mode],
-        options,
-      }),
-      notes: description,
-      systemPrompt: parts[2].trim(),
-    },
-    toolInstructions,
-  };
 }
 
 async function readDefaultWorkflows() {
@@ -96,20 +48,22 @@ async function readDefaultWorkflows() {
   }));
 }
 
-async function readProfiles() {
+async function readProfiles(template) {
   const entries = await readdir(agentsDirectory, { withFileTypes: true });
-  const ids = entries.filter((entry) => entry.isDirectory() && entry.name !== "references")
+  const ids = entries.filter((entry) => entry.isDirectory() && !["references", "worker"].includes(entry.name))
     .map(({ name }) => name).sort();
-  return Promise.all(ids.map(readProfile));
+  return Promise.all(ids.map((id) => readProfile(id, template)));
 }
 
-const [definitions, template, defaultWorkflows] = await Promise.all([
-  readProfiles(),
+const [workerSource, template, defaultWorkflows] = await Promise.all([
+  readFile(new URL("worker/AGENT.md", agentsDirectory), "utf8"),
   readFile(new URL("workflow-maker/references/workflow-template.md", agentsDirectory), "utf8"),
   readDefaultWorkflows(),
 ]);
-
-const profiles = new Map(definitions.map(({ profile }) => [profile.id, profile]));
+const { profile: worker, body: workerBody } = parseWorkerFile(workerSource);
+const definitions = await readProfiles(template);
+const profiles = new Map(definitions.map((profile) => [profile.id, profile]));
+profiles.set(worker.id, worker);
 for (const { id, agent, team } of defaultWorkflows) {
   if (!profiles.has(agent)) {
     throw new Error(`.utracode/workflows/${id}.md: agent "${agent}" không tồn tại.`);
@@ -121,27 +75,15 @@ for (const { id, agent, team } of defaultWorkflows) {
   }
 }
 
-const worker = profiles.get("worker");
-const workflowMaker = profiles.get("workflow-maker");
-if (!worker || !workflowMaker) {
-  throw new Error("Cần có định nghĩa agent worker và workflow-maker.");
-}
-const workerHandoff = worker.systemPrompt.split("\n## Bàn giao cho Main\n")[1]?.trim();
+if (!profiles.has("workflow-maker")) throw new Error("Cần có định nghĩa agent workflow-maker.");
+const workerHandoff = workerBody.split("\n## Bàn giao cho Main\n")[1]?.trim();
 if (!workerHandoff) throw new Error("Worker cần có mục Bàn giao cho Main.");
-workflowMaker.systemPrompt +=
-  "\n\nNội dung mẫu dự phòng để lưu tệp workflow mới vào kho mã:\n\n" + template.trim();
-
-for (const { profile, toolInstructions } of definitions) {
-  if (toolInstructions.length) {
-    profile.systemPrompt += "\n\n## Giới hạn công cụ\n\n" + toolInstructions.join("\n");
-  }
-}
 
 const output = [
   "// Sinh từ .utracode/agents bằng npm run sync:agents.",
   `export const modeIds = ${JSON.stringify(modeIds, null, 2)} as const;`,
   `export const worker = ${JSON.stringify(worker, null, 2)};`,
-  `export const agentProfiles = ${JSON.stringify(Object.fromEntries([...profiles].filter(([id]) => id !== worker.id)), null, 2)};`,
+  `export const agentProfiles = ${JSON.stringify(Object.fromEntries([...profiles].filter(([id]) => id !== worker.id)), null, 2)} as const;`,
   "export const { \"workflow-maker\": workflowMaker } = agentProfiles;",
   `export const workerHandoff = ${JSON.stringify(workerHandoff)};`,
 ].join("\n\n") + "\n";

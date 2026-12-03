@@ -96,9 +96,18 @@ function installApi() {
     try {
       const value = (await run()) ?? null;
       const json = stringify(value) ?? "null";
-      if (!post('{"op":"done","value":' + json + "}")) {
-        safeSend({ op: "done", preview: json.slice(0, 6_000) });
+      let count = 0;
+      for (let offset = 0; offset < json.length;) {
+        let end = Math.min(offset + 16 * 1024, json.length);
+        // Giữ cặp surrogate trong cùng chunk để runner đếm đúng byte UTF-8.
+        const last = json.charCodeAt(end - 1);
+        if (end < json.length && last >= 0xd800 && last <= 0xdbff) end--;
+        if (!safeSend({ op: "done_chunk", index: count++, text: json.slice(offset, end) })) {
+          throw new Error("Không gửi được chunk kết quả qua IPC.");
+        }
+        offset = end;
       }
+      safeSend({ op: "done_end", count });
     } catch (error) {
       const stack = typeof error?.stack === "string" ? error.stack : String(error);
       safeSend({ op: "error", error: stack.split("\n").slice(0, 6).join("\n").slice(0, 1600) });

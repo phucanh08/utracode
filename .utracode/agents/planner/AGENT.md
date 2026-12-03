@@ -2,12 +2,11 @@
 name: "planner"
 displayName: "Planner"
 description: "Khảo sát và lập kế hoạch cho thay đổi phức tạp trước khi chỉnh sửa mã."
-tools: []
 disallowedTools: ["Write", "Edit"]
-provider: "claude"
-model: "claude-opus-5-5"
-effort: "high"
 mode: "auto"
+provider: claude
+model: claude-opus-5-5
+effort: high
 ---
 
 # Lập kế hoạch thay đổi

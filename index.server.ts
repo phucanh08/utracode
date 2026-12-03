@@ -5,27 +5,35 @@ import { setTimeout as delay } from "node:timers/promises";
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { parse } from "yaml";
 import { z } from "zod";
-import { defaultWorkflows } from "./server/default-workflows.generated.ts";
 import { agentLaunchConfig } from "./server/agent-launch.ts";
+import { buildForkContext } from "./server/fork-context.ts";
+import { modelSelection, type AgentModelDefaults } from "./shared/library.ts";
+import { createLibrary, registerLibraryRpc, type Library } from "./server/library/index.ts";
+import { guideBody, type Guide } from "./server/library/workflows.ts";
 import { clearPendingMessages, findMessageReceipts, notifyAgent, pendingMessageIds } from "./server/notify.ts";
-import { createWorkerModelResolver } from "./server/worker-model.ts";
-import { canRunWorkflow, defineRunWorkflowTool, type WorkflowRunState } from "./server/workflow/tool.ts";
-import { agentProfiles, delegationInstructions, maxWorkerDepth, teamInstructions, worker, workerDepthKey, workerHandoff, workerSelection, workerSystemPrompt, workerToolName, workflowMaker } from "./shared/profiles.ts";
+import { createWorkerModelResolver, isModelLimitError } from "./server/worker-model.ts";
+import { markInterruptedRuns, pruneRuns } from "./server/workflow/run-store.ts";
+import { canRunWorkflow, defineReadWorkflowResultTool, defineRunWorkflowTool, type WorkflowRunState } from "./server/workflow/tool.ts";
+import { agentProfiles, delegationInstructions, maxWorkerDepth, modeIds, teamInstructions, withToolRestrictions, worker, workerDepthKey, workerHandoff, workerSelection, workerSystemPrompt, workerToolName, workflowMaker } from "./shared/profiles.ts";
+import { legacySystemPrompts } from "./shared/legacy-prompts.ts";
 
 const workflowMakerKey = "utracode.workflowMaker";
 const workflowMakerToolName = "create_workflow_maker";
 const readWorkflowToolName = "read_workflow";
 
-const defaultWorkflowCatalog = [
-  "## Workflow mặc định của UtraCode",
-  "Dùng tham chiếu `utracode:<id>` khi chọn một workflow dưới đây.",
-  ...defaultWorkflows.map(({ id, content }) => `### utracode:${id}\n\n${content.trim()}`),
-].join("\n\n");
+// Gồm bản đi kèm plugin và bản tuỳ chỉnh đang có hiệu lực trên host.
+function workflowCatalog(guides: Guide[]) {
+  return [
+    "## Workflow mặc định của UtraCode",
+    "Dùng tham chiếu `utracode:<id>` khi chọn một workflow dưới đây.",
+    ...guides.map(({ id, content }) => `### utracode:${id}\n\n${content.trim()}`),
+  ].join("\n\n");
+}
 
 const mainInstructions = `Bạn là Main, điều phối công việc của UtraCode. Khi người dùng giao một task cần làm trên kho mã, như review, sửa lỗi, viết code, viết test, refactor, khảo sát hay cập nhật tài liệu, hãy giao task cho Worker thay vì tự làm, kể cả khi yêu cầu rất ngắn như "review diff hiện tại". Khi có script workflow phù hợp, dùng run_workflow và chờ kết quả qua tin [UtraCode]. Với workflow dạng hướng dẫn, làm theo thứ tự:
 1. Gọi ${workflowMakerToolName} với mô tả task và bối cảnh đã biết để chọn workflow. Chỉ bật allowCreation khi người dùng cho phép tạo workflow mới.
 2. Thu thập nhanh dữ kiện cần cho handoff, ví dụ nhánh, base và phạm vi diff. Tự chọn mặc định hợp lý. Chỉ hỏi người dùng khi thiếu thông tin làm thay đổi kết quả.
-3. Gọi ${workerToolName} với handoff gồm mục tiêu, phạm vi, bối cảnh, tiêu chí nghiệm thu và workflow đã chọn trong tham số workflow. ${workerToolName} tự chọn agent chuyên trách khi workflow có agent riêng.
+3. Gọi ${workerToolName} với handoff gồm mục tiêu, phạm vi, bối cảnh, tiêu chí nghiệm thu và workflow đã chọn trong tham số workflow. ${workerToolName} dùng vai trò do workflow khai báo. Chỉ truyền provider, model và effort khi agent không có mặc định, hoặc khi người dùng yêu cầu model cụ thể.
 4. Báo ngắn cho người dùng Worker đang làm gì. Khi nhận tin nhắn [UtraCode] báo Worker hoàn thành, đọc kết quả, kiểm tra lại các điểm quan trọng rồi báo cáo bằng tiếng Việt. Nếu Worker chờ quyền, nêu đúng yêu cầu đang chờ.
 Tự trả lời trực tiếp khi người dùng chỉ hỏi đáp, trao đổi ngắn, hoặc yêu cầu Main tự làm. Khi người dùng chỉ yêu cầu tìm hoặc chọn workflow, chỉ dùng ${workflowMakerToolName}. Khi WorkFlow Maker chưa trả kết quả, kiểm tra trạng thái và quyền đang chờ của agent đó. Nếu WorkFlow Maker hỏi lại, trả lời nếu đã có thông tin, hoặc hỏi người dùng.
 
@@ -43,11 +51,33 @@ const notificationSchema = z.object({
   label: z.string().min(1),
   deadline: z.number(),
   notified: z.boolean(),
+  modelNotice: z.string().optional(),
+  defaultSelection: z.object({
+    provider: z.enum(["codex", "claude"]),
+    model: z.string(),
+    thinkingOptionId: z.string().optional(),
+    mode: z.enum(["default", "auto", "bypass"]),
+  }).optional(),
 });
 type Notification = z.output<typeof notificationSchema>;
 
-function notificationFor(parentId: string, label: string): Notification {
-  return { parentId, label, deadline: Date.now() + watchLimitMs, notified: false };
+function notificationFor(
+  parentId: string, label: string, launch: Awaited<ReturnType<ReturnType<typeof createWorkerModelResolver>>>,
+  mode: keyof typeof modeIds.codex = "auto",
+): Notification {
+  const selection = launch.usesDefaultModel && launch.config;
+  return {
+    parentId, label, deadline: Date.now() + watchLimitMs, notified: false,
+    ...(launch.notice ? { modelNotice: launch.notice } : {}),
+    ...(selection ? { defaultSelection: {
+      provider: selection.provider, model: selection.model, thinkingOptionId: selection.thinkingOptionId, mode,
+    } } : {}),
+  };
+}
+
+function logModelNotice(notice?: string) {
+  if (notice) console.info(`[UtraCode] ${notice}`);
+  return notice ? `\n${notice}` : "";
 }
 
 function pendingNotification(value: unknown) {
@@ -55,7 +85,7 @@ function pendingNotification(value: unknown) {
   if (parsed.success && !parsed.data.notified) return parsed.data;
 }
 
-function createNotificationWatchers(signal: AbortSignal) {
+function createNotificationWatchers(signal: AbortSignal, resolveWorkerModel: ReturnType<typeof createWorkerModelResolver>) {
   const watching = new Set<string>();
   const workflowRuns = new Map<string, Map<string, WorkflowRunState>>();
   const runsForWorker = (agentId: string, metadata: Record<string, unknown>) => {
@@ -150,8 +180,19 @@ function createNotificationWatchers(signal: AbortSignal) {
                   )?.item;
                   const text = lastMessage?.type === "assistant_message" ? lastMessage.text : undefined;
                   const failed = [...(runs ?? [])].filter(([, state]) => state === "delivery_failed").map(([id]) => id);
-                  if (latest.status === "error") {
-                    message = `gặp lỗi: ${latest.lastError ?? snapshot.lastError ?? "Không rõ nguyên nhân"}. Báo người dùng và đề xuất bước tiếp theo.`;
+                  const lastError = latest.lastError ?? snapshot.lastError;
+                  const selection = notification.defaultSelection;
+                  if (latest.status === "error" || (!text && selection && isModelLimitError(lastError))) {
+                    message = `gặp lỗi: ${lastError ?? "Không rõ nguyên nhân"}. Báo người dùng và đề xuất bước tiếp theo.`;
+                    if (selection && isModelLimitError(lastError)) {
+                      const alternate = await resolveWorkerModel.suggestAlternative(paseo, selection, selection.mode);
+                      if (alternate) {
+                        const effort = alternate.thinkingOptionId ? `, effort ${alternate.thinkingOptionId}` : "";
+                        message += `\nModel dự phòng được đề xuất: ${alternate.provider}/${alternate.model}${effort}.`;
+                      } else {
+                        message += "\nKhông tìm được model dự phòng khả dụng.";
+                      }
+                    }
                     if (text) message += `\n\n${text}`;
                   } else if (failed.length) {
                     message = `chưa nhận được kết quả workflow do lỗi gửi tin (run ${failed.join(", ")}).`;
@@ -174,7 +215,7 @@ function createNotificationWatchers(signal: AbortSignal) {
           if (!unmatchedKey) unmatched = undefined;
           const runs = workflowRuns.get(child.id);
           if (message && (Date.now() >= notification.deadline || !hasRunningWorkflow(runs))) {
-            await notify(message, child.id);
+            await notify([message, notification.modelNotice].filter(Boolean).join("\n\n"), child.id);
             delivered = true;
             // Nếu plugin dừng ngay sau khi gửi, vẫn thử lưu dấu đã gửi.
             await clearPendingMessages(child, receipts, { [notificationKey]: { ...notification, notified: true } });
@@ -222,54 +263,85 @@ function hasRunningWorkflow(runs?: Map<string, WorkflowRunState>) {
 
 type NotificationWatcher = ReturnType<typeof createNotificationWatchers>["notifyParentWhenDone"];
 
-const defineWorkflowMakerTool = (watch: NotificationWatcher) => defineAgentTool({
+const modelInput = {
+  provider: z.string().trim().min(1).optional().describe("Provider chạy agent (codex hoặc claude). Có thể dùng mặc định của agent."),
+  model: z.string().trim().min(1).optional().describe("ID model, có thể dùng dạng provider/model hoặc dùng mặc định của agent."),
+  effort: z.string().trim().min(1).optional().describe("Mức suy luận của model. Có thể dùng mặc định của agent. Worker động dùng medium nếu bỏ trống."),
+};
+
+const defineWorkflowMakerTool = (watch: NotificationWatcher, resolveWorkerModel: ReturnType<typeof createWorkerModelResolver>, library: Library) => defineAgentTool({
   name: workflowMakerToolName,
   description: "Khởi chạy một WorkFlow Maker riêng trong cùng workspace để tìm hoặc tạo workflow cho task.",
   input: z.object({
     task: z.string().trim().min(1).describe("Mục tiêu, phạm vi và thông tin liên quan để chọn workflow"),
     allowCreation: z.boolean().default(false).describe("Chỉ bật khi được phép lưu workflow mới"),
+    ...modelInput,
   }),
-  async execute({ task, allowCreation }, { agent, paseo, signal }) {
+  async execute({ task, allowCreation, provider, model, effort }, { agent, paseo, signal }) {
     if (!agent.workspaceId) {
       return { isError: true, text: "Cần có workspace để tạo WorkFlow Maker." };
     }
     if (signal.aborted) return { isError: true, text: "Yêu cầu đã bị hủy." };
+    let maker;
+    let catalog;
+    try {
+      maker = await library.agents.resolve(workflowMaker.id, agent.cwd) ?? workflowMaker;
+      catalog = workflowCatalog(await library.workflows.guides());
+    } catch (error) {
+      return { isError: true, text: `Không nạp được WorkFlow Maker. ${(error as Error).message}` };
+    }
+    const launch = await resolveWorkerModel(paseo, provider, model, effort, { mode: maker.mode, requireEffort: true, defaults: maker });
+    if (!launch.config) return { isError: true, text: launch.error };
+    if (signal.aborted) return { isError: true, text: "Yêu cầu đã bị hủy." };
 
-    const notification = notificationFor(agent.id, workflowMaker.name);
+    const notification = notificationFor(agent.id, maker.name, launch, maker.mode);
     const child = await paseo.workspaces.ref(agent.workspaceId).agents.create({
       parent: agent.id,
-      title: workflowMaker.name,
+      title: maker.name,
       background: false,
-      config: agentLaunchConfig(workflowMaker),
+      config: agentLaunchConfig({ ...maker, ...launch.config }),
       prompt: [
         allowCreation
           ? "Tìm workflow phù hợp. Có thể lưu workflow mới nếu chưa có lựa chọn phù hợp."
           : "Tìm workflow phù hợp. Chỉ đọc các nguồn hiện có.",
         task,
-        defaultWorkflowCatalog,
+        catalog,
       ].join("\n\n"),
       metadata: { [workflowMakerKey]: true, [notificationKey]: notification },
     });
     watch(paseo, child, notification);
-    return { text: `WorkFlow Maker có ID ${child.id}. Plugin sẽ gửi kết quả khi agent hoàn thành.` };
+    return { text: `WorkFlow Maker có ID ${child.id}. Plugin sẽ gửi kết quả khi agent hoàn thành.${logModelNotice(launch.notice)}` };
   },
 });
 
-const readWorkflow = defineAgentTool({
+const defineReadWorkflowTool = (library: Library) => defineAgentTool({
   name: readWorkflowToolName,
-  description: "Liệt kê hoặc đọc workflow mặc định của UtraCode khi kho mã hiện tại không có workflow phù hợp.",
+  description: "Liệt kê hoặc đọc workflow mặc định và workflow tuỳ chỉnh trên host của UtraCode khi kho mã hiện tại không có workflow phù hợp.",
   input: z.object({
     id: z.string().trim().min(1).optional().describe("ID workflow (ví dụ code-review). Bỏ trống để liệt kê."),
   }),
-  execute({ id }) {
-    if (id === undefined) {
-      return { text: defaultWorkflows.map(({ id, description }) => `- ${id} — ${description}`).join("\n") };
-    }
-    const workflow = defaultWorkflows.find((entry) => entry.id === id);
-    if (!workflow) {
+  async execute({ id }) {
+    try {
+      if (id === undefined) {
+        const [guides, scripts] = await Promise.all([library.workflows.guides(), library.workflows.scripts()]);
+        return { text: [
+          ...guides.map(({ id, description }) => `- ${id} — ${description}`),
+          ...(scripts.length ? ["", "Script chạy bằng run_workflow:"] : []),
+          ...scripts.map(({ id, description }) => `- utracode:${id} — ${description}`),
+        ].join("\n") };
+      }
+      // Workflow hướng dẫn và script có thể trùng ID nên trả cả hai khi cùng tồn tại.
+      const workflow = await library.workflows.guide(id);
+      const script = (await library.workflows.scripts()).find((entry) => entry.id === id);
+      const parts = [
+        ...(workflow ? [`Tham chiếu: utracode:${workflow.id}\n\n${workflow.content}`] : []),
+        ...(script ? [`Script chạy bằng run_workflow với name utracode:${script.id}\n\n${script.content}`] : []),
+      ];
+      if (parts.length) return { text: parts.join("\n\n") };
       return { isError: true, text: "Không có workflow với ID này. Gọi công cụ không kèm ID để xem danh sách." };
+    } catch (error) {
+      return { isError: true, text: `Không đọc được workflow. ${(error as Error).message}` };
     }
-    return { text: `Tham chiếu: utracode:${workflow.id}\n\n${workflow.content}` };
   },
 });
 
@@ -281,18 +353,33 @@ const workflowTeam = z.array(z.object({
 }));
 type WorkflowTeam = z.output<typeof workflowTeam>;
 
-async function attachWorkflow(task: string, workflow: string | undefined, cwd: string) {
+async function attachWorkflow(task: string, workflow: string | undefined, cwd: string, { workflows }: Library) {
   if (!workflow) return { prompt: task };
-  const reference = workflow.match(/^utracode:([a-z]+(?:-[a-z]+)*)$/)?.[1];
-  if (reference === undefined) {
-    const metadata = await readWorkflowMetadata(cwd, workflow);
-    return { prompt: `${task}\n\n## Workflow\n\nĐọc và áp dụng \`${workflow}\` trước khi thực hiện.`, ...metadata };
+  const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  let reference = workflow.startsWith("utracode:") ? workflow.slice("utracode:".length) : undefined;
+  let path = workflow;
+  let entry: { agent: string; content: string; team?: WorkflowTeam } | undefined;
+  try {
+    // ID không kèm tiền tố được tìm trong repo, rồi tới bản tuỳ chỉnh trên host và bản đi kèm.
+    if (reference === undefined && slug.test(workflow)) {
+      const repoPath = await workflows.repoGuidePath(cwd, workflow);
+      if (repoPath) path = repoPath;
+      else if (await workflows.guide(workflow)) reference = workflow;
+    }
+    if (reference !== undefined) entry = slug.test(reference) ? await workflows.guide(reference) : undefined;
+  } catch (error) {
+    return { error: `Không nạp được workflow ${workflow}. ${(error as Error).message}` };
   }
-  const entry: { agent: string; content: string; team?: WorkflowTeam } | undefined =
-    defaultWorkflows.find(({ id }) => id === reference);
+  if (reference === undefined) {
+    const metadata = await readWorkflowMetadata(cwd, path);
+    return { prompt: `${task}\n\n## Workflow\n\nĐọc và áp dụng \`${path}\` trước khi thực hiện.`, ...metadata };
+  }
   if (!entry) return { error: `Không có workflow mặc định ${workflow}.` };
-  const content = entry.team ? entry.content.replace(workflowFrontmatter, "") : entry.content;
-  return { prompt: `${task}\n\n## Workflow ${workflow}\n\n${content.trim()}`, agentId: entry.agent, team: entry.team };
+  const content = entry.team ? guideBody(entry.content) : entry.content;
+  return {
+    prompt: `${task}\n\n## Workflow utracode:${reference}\n\n${content.trim()}`,
+    agentId: entry.agent, team: entry.team, fromLibrary: true,
+  };
 }
 
 async function readWorkflowMetadata(cwd: string, workflow: string) {
@@ -310,7 +397,7 @@ async function readWorkflowMetadata(cwd: string, workflow: string) {
   }
 }
 
-const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: ReturnType<typeof createWorkerModelResolver>) => defineAgentTool({
+const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: ReturnType<typeof createWorkerModelResolver>, library: Library) => defineAgentTool({
   name: workerToolName,
   description: "Giao một task hoặc một phần việc độc lập cho Worker con trong workspace hiện tại.",
   input: z.object({
@@ -320,16 +407,16 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
       .describe("Workflow đã chọn: đường dẫn trong repo hoặc tham chiếu utracode:<id>"),
     agent: z.string().trim().min(1).optional()
       .describe("ID agent chuyên trách. Ghi đè agent mặc định của workflow."),
-    provider: z.string().trim().min(1).optional()
-      .describe("Provider của Worker động (codex hoặc claude). Bỏ qua khi dùng agent chuyên trách."),
-    model: z.string().trim().min(1).optional()
-      .describe("ID model của Worker động trong provider đã chọn. Bỏ qua khi dùng agent chuyên trách."),
-    effort: z.string().trim().min(1).optional()
-      .describe("Mức suy luận của Worker động. Mặc định medium nếu model hỗ trợ. Bỏ qua khi dùng agent chuyên trách."),
+    fork: z.boolean().optional()
+      .describe("Cho Worker con thừa kế context gần nhất của agent gọi. Mặc định kế thừa provider/model/effort của agent gọi, có thể ghi đè sang provider khác. Không dùng kèm agent hoặc workflow."),
+    ...modelInput,
   }),
-  async execute({ title, task, workflow, agent: explicitAgent, provider, model, effort }, { agent, paseo, signal }) {
+  async execute({ title, task, workflow, agent: explicitAgent, fork, provider, model, effort }, { agent, paseo, signal }) {
     if (agent.metadata[workflowMakerKey] === true) {
       return { isError: true, text: "WorkFlow Maker không giao việc cho Worker." };
+    }
+    if (fork && (explicitAgent !== undefined || workflow !== undefined)) {
+      return { isError: true, text: "fork dùng vai trò Worker động, không nhận agent hoặc workflow. Bỏ fork hoặc bỏ agent/workflow." };
     }
     const depth = agent.metadata[workerDepthKey];
     const parentDepth = depth === undefined ? 0 : depth;
@@ -340,18 +427,45 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
       return { isError: true, text: "Cần có workspace để tạo Worker." };
     }
     if (signal.aborted) return { isError: true, text: "Yêu cầu đã bị hủy." };
-    const handoff = await attachWorkflow(task, workflow, agent.cwd);
+    const handoff = await attachWorkflow(task, workflow, agent.cwd, library);
     if (handoff.error !== undefined) return { isError: true, text: handoff.error };
 
     const agentId = explicitAgent ?? handoff.agentId;
-    const profile = Object.values(agentProfiles).find(({ id }) => id === agentId);
+    let profile;
+    try {
+      profile = agentId === undefined ? undefined : await library.agents.resolve(agentId, agent.cwd);
+    } catch (error) {
+      return { isError: true, text: `Không nạp được agent "${agentId}". ${(error as Error).message}` };
+    }
+    // Workflow lưu trên host đã được kiểm tra agent lúc lưu. Thiếu agent nghĩa là agent đã bị xoá sau đó.
+    if (handoff.fromLibrary && !explicitAgent && agentId !== worker.id && !profile) {
+      return { isError: true, text: `Workflow ${workflow} cần agent "${agentId}" nhưng agent này không còn trên host. Tạo lại agent hoặc sửa workflow trong Settings.` };
+    }
     if (explicitAgent && explicitAgent !== worker.id && !profile) {
       return { isError: true, text: `Không có agent với ID "${explicitAgent}".` };
     }
-    const launch = profile
-      ? { config: profile }
-      : await resolveWorkerModel(paseo, provider, model, effort);
+    // Fork kế thừa lựa chọn của agent gọi. Resolver chỉ áp mặc định khi cùng provider.
+    let forkDefaults: AgentModelDefaults | undefined;
+    if (fork) {
+      const snapshot = (await paseo.agents.ref(agent.id).refresh())?.agent;
+      const current = modelSelection(snapshot?.model ?? undefined);
+      const provider = current.provider ?? snapshot?.provider;
+      if (provider === "codex" || provider === "claude") {
+        forkDefaults = { provider, model: current.model, effort: snapshot?.thinkingOptionId ?? undefined };
+      }
+    }
+    const launch = await resolveWorkerModel(paseo, provider, model, effort, {
+      mode: profile?.mode, requireEffort: Boolean(profile), defaults: profile ?? forkDefaults,
+    });
     if (!launch.config) return { isError: true, text: launch.error };
+    let forkContext: string | undefined;
+    if (fork) {
+      try {
+        forkContext = (await buildForkContext(paseo.agents.ref(agent.id))).text;
+      } catch (error) {
+        return { isError: true, text: `Không dựng được context fork. ${(error as Error).message}` };
+      }
+    }
     const systemPrompt = workerSystemPrompt(profile ?? worker);
     const label = profile ? title : `${title} · ${launch.config.model.replace(/^claude-/, "")}`;
     let prompt = handoff.prompt;
@@ -362,18 +476,19 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
       prompt += "\n\nÁp dụng các bước workflow liên quan trực tiếp đến phần việc trong handoff. Việc điều phối team do lead phụ trách.";
     }
     if (signal.aborted) return { isError: true, text: "Yêu cầu đã bị hủy." };
-    const notification = notificationFor(agent.id, `Worker "${title}"`);
+    const notification = notificationFor(agent.id, `Worker "${title}"`, launch, profile?.mode);
     const child = await paseo.workspaces.ref(agent.workspaceId).agents.create({
       parent: agent.id,
       title: label,
       background: false,
       prompt,
-      config: agentLaunchConfig({ ...launch.config, systemPrompt }),
+      ...(forkContext === undefined ? {} : { attachments: [{ type: "text" as const, mimeType: "text/plain" as const, title: "Context fork", text: forkContext, contextKind: "fork" as const }] }),
+      config: agentLaunchConfig({ ...launch.config, systemPrompt, id: profile?.id, tools: profile?.tools, disallowedTools: profile?.disallowedTools }),
       metadata: { [workerDepthKey]: parentDepth + 1, [notificationKey]: notification },
     });
     watch(paseo, child, notification);
     return {
-      text: `Đã tạo Worker tầng ${parentDepth + 1} với ID ${child.id}. Plugin sẽ gửi tin nhắn cho bạn khi Worker hoàn thành, lỗi hoặc cần duyệt quyền. Không cần theo dõi định kỳ.`,
+      text: `Đã tạo Worker tầng ${parentDepth + 1} với ID ${child.id}. Plugin sẽ gửi tin nhắn cho bạn khi Worker hoàn thành, lỗi hoặc cần duyệt quyền. Không cần theo dõi định kỳ.${logModelNotice(launch.notice)}`,
     };
   },
 });
@@ -381,10 +496,18 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
 export default function contribute(server: PluginServerContext) {
   const controller = new AbortController();
   setMaxListeners(0, controller.signal);
-  const { restore, notifyParentWhenDone, runsForWorker } = createNotificationWatchers(controller.signal);
-  const createWorkflowMaker = defineWorkflowMakerTool(notifyParentWhenDone);
-  const createWorker = defineWorkerTool(notifyParentWhenDone, createWorkerModelResolver());
-  const runWorkflow = defineRunWorkflowTool(controller.signal, runsForWorker);
+  const resolveWorkerModel = createWorkerModelResolver();
+  const { restore, notifyParentWhenDone, runsForWorker } = createNotificationWatchers(controller.signal, resolveWorkerModel);
+  const library = createLibrary();
+  registerLibraryRpc(server, library);
+  const createWorkflowMaker = defineWorkflowMakerTool(notifyParentWhenDone, resolveWorkerModel, library);
+  const createWorker = defineWorkerTool(notifyParentWhenDone, resolveWorkerModel, library);
+  const readWorkflow = defineReadWorkflowTool(library);
+  const runsReady = markInterruptedRuns().then(() => pruneRuns()).then(() => {}).catch((error) => {
+    console.error("[UtraCode] Không dọn được run workflow lúc khởi động.", error);
+  });
+  const runWorkflow = defineRunWorkflowTool(controller.signal, runsForWorker, library, runsReady);
+  const readWorkflowResult = defineReadWorkflowResultTool(runsReady);
 
   // SDK cấp PaseoApi qua ngữ cảnh hook. Lượt đang chạy có thể kết thúc mà không mở lại phiên.
   const removeTurnBeforeHook = server.addHook("agent.turn.before", async (_, { paseo }) => restore(paseo));
@@ -409,12 +532,32 @@ export default function contribute(server: PluginServerContext) {
     restore(paseo);
     const prompt = request.config.systemPrompt;
     if (typeof prompt !== "string") return;
-    if (prompt === workflowMaker.systemPrompt) {
+    // Tương thích với profile cũ do plugin từng cài trên host: agent tạo từ đó vẫn được đặt đúng tầng Worker.
+    // Plugin không còn cài profile mới. Hook này chỉ nhận diện prompt cũ cho đến khi người dùng gỡ profile.
+    const definitions: { id: string; systemPrompt: string; tools?: readonly string[]; disallowedTools: readonly string[] }[] =
+      Object.values(agentProfiles);
+    try {
+      definitions.push(...await library.agents.hostDefinitions());
+    } catch (error) {
+      console.error("[UtraCode] Chưa đọc được agent tuỳ chỉnh, chỉ dùng bản đi kèm.", error);
+    }
+    // Prompt có thể ở dạng cũ (câu `tools` ghép lúc parse, trước khi chuyển sang lúc launch) hoặc dạng mới.
+    // Cả hai cho cùng chuỗi vì câu nhắc giữ nguyên nội dung; kiểm cả hai provider và dạng chưa ghép.
+    // Ngoài ra thân prompt của vài agent đã đổi so với bản phát hành đầu (b5fd7a3), nên thêm các bản đó.
+    const forms = (profile: { id: string; systemPrompt: string; tools?: readonly string[]; disallowedTools?: readonly string[] }) => [
+      profile.systemPrompt,
+      withToolRestrictions(profile.systemPrompt, profile.disallowedTools ?? []),
+      ...["claude", "codex"].map((provider) => withToolRestrictions(profile.systemPrompt, { ...profile, provider, agentId: profile.id })),
+    ];
+    const known = [...definitions, ...legacySystemPrompts];
+    const isWorkflowMaker = known.some((profile) => profile.id === workflowMaker.id && forms(profile).includes(prompt));
+    if (isWorkflowMaker) {
       return { ...request, metadata: { ...request.metadata, [workflowMakerKey]: true } };
     }
     if (request.metadata?.[workerDepthKey] !== undefined) return;
-    const isSpecialist = Object.values(agentProfiles).some((profile) =>
-      profile.id !== workflowMaker.id && prompt.startsWith(`${profile.systemPrompt}\n\n${workerHandoff}\n\n`),
+    const isSpecialist = known.some((profile) =>
+      profile.id !== workflowMaker.id && [profile.systemPrompt, forms(profile)[2]]
+        .some((base) => prompt.startsWith(`${base}\n\n${workerHandoff}\n\n`)),
     );
     if (!isSpecialist) return;
 
@@ -429,7 +572,7 @@ export default function contribute(server: PluginServerContext) {
     if (request.purpose !== "interactive") return;
 
     const tools = [...request.tools, readWorkflow];
-    if (request.workspaceId && canRunWorkflow(request.metadata)) tools.push(runWorkflow);
+    if (request.workspaceId && canRunWorkflow(request.metadata)) tools.push(runWorkflow, readWorkflowResult);
     const depth = request.metadata[workerDepthKey];
     if (request.metadata[workflowMakerKey] === true) return { ...request, tools };
     if (typeof depth !== "number") {

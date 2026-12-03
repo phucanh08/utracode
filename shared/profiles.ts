@@ -4,7 +4,10 @@ export const workerDepthKey = "utracode.workerDepth";
 export const maxWorkerDepth = 3;
 export const workerToolName = "create_worker";
 export const workerSelection = [
-  "Khi dùng Worker động, truyền provider và model riêng, kèm effort nếu cần. Ưu tiên mức rẻ nhất đủ dùng và dùng provider khác agent tạo kết quả khi kiểm chứng.",
+  "Áp dụng bảng dưới đây cho mọi lần gọi agent, gồm Worker động, agent chuyên trách, WorkFlow Maker và bước agent() trong workflow script. Chọn theo độ khó, rủi ro và chi phí thực tế. Ưu tiên mức rẻ nhất đủ dùng và chọn provider khác agent tạo kết quả khi kiểm chứng.",
+  "Agent có provider, model và effort mặc định trong AGENT.md thì không cần truyền lại; chỉ truyền khi người dùng yêu cầu model cụ thể hoặc bạn tự chọn khác mặc định. Agent không có mặc định, và Worker động, cần truyền provider, model và effort riêng. Dùng list_models để xem lựa chọn hợp lệ trên host.",
+  "Kiểm chứng chéo: khi bên tạo kết quả dùng cùng provider với mặc định của verifier, ghi đè provider (kèm model và effort) của verifier. Với utracode:review-verify, đặt lựa chọn cho từng bước trong args.reviewer và args.verifier.",
+  "Run workflow bị dừng hoặc cần sửa một bước: chạy lại bằng run_workflow với resumeFromRunId, các bước chưa đổi dùng cache. Kết quả workflow dài chỉ hiện bản xem trước; đọc phần còn lại bằng read_workflow_result theo runId và nextOffset. Dùng fork=true ở create_worker khi Worker con cần hội thoại gần nhất của bạn; fork mặc định cùng provider, chỉ sang provider khác khi bạn truyền rõ, và không kèm agent hay workflow.",
   "| Mức | Loại việc | Gợi ý |",
   "|---|---|---|",
   "| Rẻ | Tìm kiếm, việc cơ học | `claude/claude-haiku-5-5` hoặc `codex/gpt-6.2-sol` (low) |",
@@ -30,6 +33,61 @@ export function workerSystemPrompt(profile: { id: string; systemPrompt: string }
   return profile.id === worker.id
     ? [profile.systemPrompt, delegationInstructions].join("\n\n")
     : [profile.systemPrompt, workerHandoff, delegationInstructions].join("\n\n");
+}
+
+// Công cụ built-in của Claude Code (gồm tên cũ), theo tài liệu công cụ của Claude Code / Claude Agent SDK.
+// Không gồm MCP tool (mcp__*), nên phép trừ không bao giờ chặn công cụ MCP hay plugin.
+// Nguồn: quan sát từ smoke test Paseo 2026-12-03 (Workflow, ReportFindings, ListAgents, ScheduleWakeup... còn lọt khi không có trong danh sách).
+// Built-in mới của Claude Code cần bổ sung vào hằng này, vì Claude chặn bằng danh sách cố định.
+export const claudeBuiltInTools = [
+  "Agent", "Task", "AskUserQuestion", "Bash", "Edit", "Glob", "Grep", "Read", "Write", "NotebookEdit",
+  "WebFetch", "WebSearch", "Skill", "ToolSearch", "TaskCreate", "TaskUpdate", "TaskStop", "KillShell",
+  "KillBash", "Monitor", "TodoWrite", "ExitPlanMode",
+  "Workflow", "ScheduleWakeup", "ListAgents", "ReportFindings", "SendMessage", "CronCreate", "CronDelete",
+  "CronList", "RemoteTrigger", "EnterWorktree", "ExitWorktree", "EnterPlanMode", "PushNotification",
+  "TaskGet", "TaskList", "TaskOutput", "LSP", "NotebookRead",
+] as const;
+
+// ToolSearch chỉ nạp schema của công cụ deferred (MCP của Paseo như create_worker, read_workflow, read_workflow_result);
+// quyền dùng thật vẫn theo từng công cụ. Nên với allowlist, plugin không đưa nó vào disallowedTools
+// (trừ khi người dùng tự cấm tường minh), nếu không agent có allowlist sẽ không gọi được công cụ MCP trên Claude.
+const alwaysAllowedTools = new Set(["toolsearch"]);
+
+export type ToolScope = { tools?: readonly string[]; disallowedTools?: readonly string[] };
+
+// Claude: Paseo 0.18.2 validate providerOptions chặt và TỪ CHỐI khoá `tools`
+// (lỗi: `Invalid providerOptions for 'claude': providerOptions: Unrecognized key: "tools"`), nên KHÔNG bao giờ gửi `tools`.
+// Chỉ gửi disallowedTools = (built-in − tools − ToolSearch) ∪ disallowedTools; MCP tool không bị ảnh hưởng.
+// Codex không có cơ chế tương đương: chỉ có câu nhắc trong prompt (xem withToolRestrictions).
+export function roleOptions(provider: string, { tools, disallowedTools }: ToolScope = {}) {
+  if (provider !== "claude") return undefined;
+  if (!tools?.length) return disallowedTools?.length ? { disallowedTools: [...disallowedTools] } : undefined;
+  const allowed = new Set(tools.map((tool) => tool.toLowerCase()));
+  const blocked = new Set([
+    ...claudeBuiltInTools.filter((tool) => !allowed.has(tool.toLowerCase()) && !alwaysAllowedTools.has(tool.toLowerCase())),
+    ...(disallowedTools ?? []),
+  ]);
+  return { disallowedTools: [...blocked] };
+}
+
+// Câu nhắc về công cụ được ghép lúc launch, không lưu trong định nghĩa agent.
+// `tools` có câu nhắc cho cả hai provider; `disallowedTools` chỉ cần câu nhắc với provider không chặn được (codex).
+export function withToolRestrictions(
+  systemPrompt: string,
+  scope?: readonly string[] | (ToolScope & { provider?: string; agentId?: string }),
+) {
+  const { tools, disallowedTools, provider, agentId } = Array.isArray(scope) || !scope
+    ? { disallowedTools: scope as readonly string[] | undefined } as ToolScope & { provider?: string; agentId?: string }
+    : scope as ToolScope & { provider?: string; agentId?: string };
+  let prompt = systemPrompt;
+  if (tools?.length) {
+    const prefix = agentId === workflowMaker.id ? "Chỉ" : "Khi thao tác với kho mã, chỉ";
+    prompt += `\n\n## Giới hạn công cụ\n\n- ${prefix} dùng công cụ tương ứng với: ${tools.join(", ")}.`;
+  }
+  if (provider !== "claude" && disallowedTools?.length) {
+    prompt += `\n\nKhông dùng các công cụ tương đương với: ${disallowedTools.join(", ")}.`;
+  }
+  return prompt;
 }
 
 export { agentProfiles, modeIds, worker, workerHandoff, workflowMaker };

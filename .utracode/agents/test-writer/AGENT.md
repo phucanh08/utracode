@@ -2,12 +2,11 @@
 name: "test-writer"
 displayName: "Test Writer"
 description: "Bổ sung test cho hành vi chưa được bao phủ hoặc có nguy cơ regression."
-tools: []
 disallowedTools: []
-provider: "codex"
-model: "gpt-6.2-sol"
-effort: "medium"
 mode: "auto"
+provider: claude
+model: claude-sonnet-5-5
+effort: medium
 ---
 
 # Bổ sung test

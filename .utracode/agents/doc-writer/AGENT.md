@@ -2,12 +2,11 @@
 name: "doc-writer"
 displayName: "Doc Writer"
 description: "Viết hoặc cập nhật tài liệu kỹ thuật dựa trên hành vi thực tế của hệ thống."
-tools: []
 disallowedTools: []
-provider: "claude"
-model: "claude-sonnet-5-5"
-effort: "medium"
 mode: "auto"
+provider: claude
+model: claude-sonnet-5-5
+effort: medium
 ---
 
 # Cập nhật tài liệu
