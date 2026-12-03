@@ -3,11 +3,10 @@ name: "code-reviewer"
 displayName: "Code Reviewer"
 description: "Rà soát diff trước khi merge, tập trung vào lỗi hành vi, regression và bằng chứng từ test."
 tools: ["Read", "Grep", "Glob", "Bash"]
-disallowedTools: ["Write", "Edit"]
-provider: "claude"
-model: "claude-opus-5-5"
-effort: "high"
 mode: "auto"
+provider: claude
+model: claude-opus-5-5
+effort: high
 ---
 
 # Rà soát mã

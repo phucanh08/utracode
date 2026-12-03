@@ -2,10 +2,10 @@
 name: implementer
 displayName: Implementer
 description: "Triển khai tính năng mới hoặc thay đổi hành vi theo handoff."
-provider: codex
-model: gpt-6.2-sol
-effort: high
 mode: auto
+provider: claude
+model: claude-sonnet-5-5
+effort: medium
 ---
 
 # Triển khai tính năng

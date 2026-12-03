@@ -14,6 +14,8 @@ description: "<Loại công việc mà workflow này xử lý>"
 
 <Bắt đầu bằng vai trò của agent sẽ chạy workflow. Mô tả cách làm, phạm vi áp dụng và điều kiện cần dừng hoặc báo lại. Nếu phù hợp, nêu khi nào nên chia phần việc độc lập và vai trò nào hỗ trợ.>
 
+<!-- Agent có provider, model và effort mặc định thì create_worker không cần truyền lại; chỉ truyền cho Worker động hoặc khi cần ghi đè. Khi kiểm chứng, ghi đè provider của verifier nếu trùng provider với bên tạo kết quả. Workflow cần Worker con thừa kế hội thoại thì dùng fork (không kèm agent/workflow). -->
+
 ## Mức độ nghiêm trọng
 
 <Dùng mục này cho workflow cần phân loại phát hiện. Ví dụ, với code review:>

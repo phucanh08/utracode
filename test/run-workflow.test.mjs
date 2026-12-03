@@ -1,26 +1,54 @@
+import './isolate-home.mjs';
+
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as nextImmediate, setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 
 import contribute from '../index.server.ts';
+import { agentLaunchConfig } from '../server/agent-launch.ts';
+import { createLibrary } from '../server/library/index.ts';
+import { isModelLimitError } from '../server/worker-model.ts';
 import { workflowMetadataKey } from '../server/workflow/agents.ts';
+import { createRun, readResult, readRun, readSteps, runsRoot, updateRun } from '../server/workflow/run-store.ts';
 import { runWorkflow, sandboxFlags } from '../server/workflow/runner.ts';
-import { prepareWorkflow } from '../server/workflow/source.ts';
-import { agentProfiles, maxWorkerDepth, workerDepthKey } from '../shared/profiles.ts';
+import { loadWorkflow, prepareWorkflow } from '../server/workflow/source.ts';
+import { agentProfiles, maxWorkerDepth, modeIds, roleOptions, withToolRestrictions, workerDepthKey, workerHandoff, workerSystemPrompt, workflowMaker } from '../shared/profiles.ts';
 
 const callerId = 'caller';
 const workspaceId = 'workspace';
 const runId = randomUUID();
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+// Snapshot thật của Paseo: agent cha nằm ở labels, không có trường parentAgentId.
+const parentLabel = 'paseo.parent-agent-id';
 const notificationKey = 'utracode.notify';
 const pendingKey = 'utracode.pendingMessages';
+const readOnlyReminder = '\n\nKhông dùng các công cụ tương đương với: Write, Edit.';
+// Prompt ghép lúc launch cho một agent bundled: câu nhắc `tools` + (codex) câu nhắc `disallowedTools`.
+const launched = (profile, provider, base = profile.systemPrompt) =>
+  withToolRestrictions(base, { ...profile, provider, agentId: profile.id });
+
+const codexSelection = { provider: 'codex', model: 'gpt-6.2-sol', effort: 'low' };
+const claudeSelection = { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'high' };
+const workflowSelection = JSON.stringify(codexSelection);
+const workerModels = {
+  codex: [
+    { id: 'gpt-6.2-sol', thinkingOptionIds: ['low', 'medium', 'high'] },
+    { id: 'gpt-6.2-astra', thinkingOptionIds: ['medium', 'high'] },
+    { id: 'host-codex-model', thinkingOptionIds: ['host-codex-effort'] },
+  ],
+  claude: [
+    { id: 'claude-sonnet-5-5', thinkingOptionIds: ['low', 'medium', 'high'] },
+    { id: 'claude-opus-5-5', thinkingOptionIds: ['high'] },
+    { id: 'claude-haiku-5-5', thinkingOptionIds: ['low'] },
+    { id: 'host-claude-model', thinkingOptionIds: ['host-claude-effort'] },
+  ],
+};
 
 function script(body) {
   return 'export const meta = { name: "Workflow test", description: "Test fixture", phases: [] };\n' + body;
@@ -31,7 +59,11 @@ function fakePaseo({
   refresh = () => ({ agent: { status: 'idle' } }),
   archive = () => {},
   send = () => {},
-  models = {},
+  models = workerModels,
+  availability = Object.keys(workerModels).map((provider) => ({ provider, available: true })),
+  usage = Object.keys(workerModels).map((providerId) => ({
+    providerId, status: 'available', windows: [{ usedPct: 25, remainingPct: 75 }],
+  })),
 } = {}) {
   const children = [];
   const notifications = [];
@@ -49,6 +81,12 @@ function fakePaseo({
 
   const paseo = {
     providers: {
+      async listAvailable() {
+        return { providers: availability };
+      },
+      async listUsage() {
+        return { providers: usage };
+      },
       async listModels(provider) {
         modelRequests.push(provider);
         return { models: models[provider] ?? [], error: null };
@@ -64,7 +102,7 @@ function fakePaseo({
             const id = randomUUID();
             child.id = id;
             register({
-              id, workspaceId, parentAgentId: request.parent,
+              id, workspaceId, labels: request.parent ? { [parentLabel]: request.parent } : {},
               status: 'running', activeTurn: { turnId: 'initial-' + id, startedAt: null }, metadata: request.metadata,
             });
             if (!request.background) return paseo.agents.ref(id);
@@ -184,8 +222,8 @@ test('pipeline advances a fast item while the slow item is still in stage one', 
   try {
     const result = await run(fake, `
       return pipeline(["slow", "fast"],
-        (item) => agent("first " + item),
-        (previous) => agent("second " + previous));
+        (item) => agent("first " + item, ${workflowSelection}),
+        (previous) => agent("second " + previous, ${workflowSelection}));
     `);
     assert.deepEqual(result, { value: ['second first slow', 'second first fast'], created: 4, spent: 0 });
     assert.ok(events.indexOf('finish first slow') > events.indexOf('start second first fast'));
@@ -198,9 +236,9 @@ test('pipeline advances a fast item while the slow item is still in stage one', 
 test('holds at most four agent slots through archive and creates at most 50 per run', async () => {
   const fake = fakePaseo({ archive: () => delay(10) });
   const result = await run(fake, `
-    const first = await parallel(Array.from({ length: 50 }, (_, i) => () => agent("item " + i)));
+    const first = await parallel(Array.from({ length: 50 }, (_, i) => () => agent("item " + i, ${workflowSelection})));
     const overflow = [];
-    for (let i = 0; i < 5; i++) overflow.push(await agent("overflow " + i));
+    for (let i = 0; i < 5; i++) overflow.push(await agent("overflow " + i, ${workflowSelection}));
     return { first, overflow };
   `);
 
@@ -218,7 +256,7 @@ test('holds at most four agent slots through archive and creates at most 50 per 
     assert.equal(child.archives, 1);
     assert.equal(child.request.parent, callerId);
     assert.equal(child.request.background, true);
-    assert.equal(child.request.config.modeId, agentProfiles.explorer.modeId);
+    assert.equal(child.request.config.modeId, modeIds.codex[agentProfiles.explorer.mode]);
     assert.equal(child.request.metadata[workerDepthKey], maxWorkerDepth);
     assert.deepEqual(child.request.metadata[workflowMetadataKey], { runId, key: String(index + 1) });
   }
@@ -241,9 +279,9 @@ test('agent error, closed snapshot and two failed schema retries all return null
   });
   const result = await run(fake, `
     return [
-      await agent("fail", { label: "error" }),
-      await agent("closed", { label: "closed" }),
-      await agent("validate", { label: "schema", schema: args }),
+      await agent("fail", { ...${workflowSelection}, label: "error" }),
+      await agent("closed", { ...${workflowSelection}, label: "closed" }),
+      await agent("validate", { ...${workflowSelection}, label: "schema", schema: args }),
     ];
   `, { args: schema });
 
@@ -328,9 +366,9 @@ test('budget reports spent tokens and rejects another agent after exhaustion', a
   });
   const result = await run(fake, `
     const before = [budget.spent(), budget.remaining()];
-    const first = await agent("charge the budget");
+    const first = await agent("charge the budget", ${workflowSelection});
     const after = [budget.spent(), budget.remaining()];
-    const second = await agent("over budget");
+    const second = await agent("over budget", ${workflowSelection});
     return { before, first, after, second };
   `, { maxTokens: 7 });
 
@@ -346,6 +384,7 @@ test('budget reports spent tokens and rejects another agent after exhaustion', a
 test('open hook exposes run_workflow to Main and Worker 1 but no delegation tools to workflow agents', async (t) => {
   const hooks = new Map();
   t.after(contribute({
+    handle() {},
     addHook(name, hook) {
       hooks.set(name, hook);
       return () => hooks.delete(name);
@@ -380,6 +419,7 @@ test('run_workflow returns runId before sending its result to the caller', async
   });
   const hooks = new Map();
   t.after(contribute({
+    handle() {},
     addHook(name, hook) {
       hooks.set(name, hook);
       return () => hooks.delete(name);
@@ -392,7 +432,7 @@ test('run_workflow returns runId before sending its result to the caller', async
     },
   });
   const scriptPath = 'probe.workflow.js';
-  await writeFile(join(directory, scriptPath), script('return await agent(args);'));
+  await writeFile(join(directory, scriptPath), script(`return await agent(args, ${workflowSelection});`));
   const agent = { id: callerId, workspaceId, cwd: directory, metadata: {} };
   const request = { ...agent, purpose: 'interactive', tools: [] };
   const opened = await hooks.get('agent.open.before')({ request }, { paseo: fake.paseo });
@@ -425,6 +465,7 @@ test('run_workflow returns runId before sending its result to the caller', async
 function pluginHooks(t) {
   const hooks = new Map();
   const dispose = contribute({
+    handle() {},
     addHook(name, hook) {
       hooks.set(name, hook);
       return () => hooks.delete(name);
@@ -449,6 +490,160 @@ async function execute(hooks, fake, agent, name, input) {
     agent, paseo: fake.paseo, signal: new AbortController().signal,
   });
 }
+
+test('workflow persists the complete 500 KiB IPC result before notifying and pages it by workspace', async (t) => {
+  const id = randomUUID();
+  const size = 500 * 1024;
+  const marker = 'Tiếng Việt 🧪 " \\ \n \u0000';
+  const sectionCount = 28;
+  const sections = Array.from({ length: sectionCount }, (_, index) => `[${index}]${marker.repeat(512)}`).join('');
+  const padding = size - Buffer.byteLength(JSON.stringify(sections));
+  const expected = sections + 'Z'.repeat(padding);
+  const json = JSON.stringify(expected);
+  assert.equal(Buffer.byteLength(json), size);
+
+  const path = join(runsRoot(), id, 'result.json');
+  let saved;
+  let metaAtSend;
+  const fake = fakePaseo({
+    async send() {
+      saved = await readFile(path, 'utf8');
+      metaAtSend = await readRun(id);
+    },
+  });
+  const result = await run(fake, `
+    const sections = Array.from({ length: args.sectionCount }, (_, index) => '[' + index + ']' + args.marker.repeat(512));
+    return sections.join('') + 'Z'.repeat(args.padding);
+  `, { runId: id, args: { sectionCount, marker, padding } });
+
+  assert.ok(result.value === expected, result.error ?? 'IPC result differs from the ordered fixture');
+  assert.ok(saved === json, 'Result file at notification time differs from the complete JSON');
+  assert.equal(metaAtSend.status, 'done');
+  assert.ok(metaAtSend.endedAt >= metaAtSend.startedAt);
+  assert.equal(fake.notifications.length, 1);
+  const [{ text, options }] = fake.notifications;
+  assert.equal(options.messageId, id);
+  const preview = text.split('\nKết quả ')[1].split('\nTệp kết quả')[0];
+  assert.ok(preview.startsWith(json.slice(0, 4_000)));
+  assert.ok(preview.length < 4_100);
+  assert.ok(text.includes(`Tệp kết quả (${size} byte) ${path}`));
+  assert.match(text, /read_workflow_result/);
+
+  const { hooks } = pluginHooks(t);
+  const agent = { id: callerId, workspaceId, cwd: tmpdir(), metadata: {} };
+  const read = (input) => execute(hooks, fake, agent, 'read_workflow_result', { runId: id, ...input });
+  const pageSize = 32 * 1024;
+  const offsetAfterUnicode = json.indexOf('🧪', 16 * 1024) + '🧪'.length;
+  for (const [input, offset, limit] of [
+    [{}, 0, pageSize],
+    [{ offset: offsetAfterUnicode, limit: 73 }, offsetAfterUnicode, 73],
+    [{ offset: json.length - 9, limit: pageSize }, json.length - 9, pageSize],
+  ]) {
+    const page = await read(input);
+    const end = Math.min(offset + limit, json.length);
+    assert.ok(!page.isError, page.text);
+    assert.equal(page.text, json.slice(offset, end));
+    assert.deepEqual(page.structuredContent, {
+      runId: id, offset, nextOffset: end < json.length ? end : null, totalLength: json.length,
+      chunk: json.slice(offset, end),
+    });
+  }
+  // Chỉ dùng structuredContent.chunk (như client MCP bỏ text) vẫn ghép lại đúng JSON đầy đủ.
+  let joined = '';
+  for (let next = 0; next !== null;) {
+    const page = await read({ offset: next, limit: 5000 });
+    assert.equal(page.structuredContent.chunk, page.text);
+    joined += page.structuredContent.chunk;
+    next = page.structuredContent.nextOffset;
+  }
+  assert.equal(joined, json);
+  await assert.rejects(read({ limit: pageSize + 1 }), /32768/);
+
+  const denied = await execute(hooks, fake, { ...agent, workspaceId: 'other-workspace' },
+    'read_workflow_result', { runId: id });
+  assert.deepEqual(denied, { isError: true, text: 'Không tìm thấy run trong workspace hiện tại.' });
+});
+
+test('workflow rejects IPC results over 8 MiB and persists failed before notifying', async () => {
+  const id = randomUUID();
+  let metaAtSend;
+  const fake = fakePaseo({ async send() { metaAtSend = await readRun(id); } });
+  // Each character is three UTF-8 bytes and one UTF-16 code unit.
+  const result = await run(fake, 'return "界".repeat(args);', {
+    runId: id, args: Math.ceil(8 * 1024 * 1024 / 3), timeoutMs: 10_000,
+  });
+  assert.deepEqual(result, { error: 'Kết quả workflow vượt giới hạn 8 MiB.', created: 0, spent: 0 });
+  assert.equal(metaAtSend.status, 'failed');
+  assert.equal(metaAtSend.error, result.error);
+  assert.ok(metaAtSend.endedAt >= metaAtSend.startedAt);
+  assert.equal(existsSync(join(runsRoot(), id, 'result.json')), false);
+  assert.equal(fake.notifications.length, 1);
+  assert.ok(fake.notifications[0].text.includes(result.error));
+});
+
+test('aborting an active workflow persists aborted without publishing a result', async (t) => {
+  const id = randomUUID();
+  const controller = new AbortController();
+  const finish = Promise.withResolvers();
+  t.after(() => {
+    controller.abort();
+    finish.resolve();
+  });
+  let waiting = false;
+  const fake = fakePaseo({
+    async waitForFinish() {
+      waiting = true;
+      await finish.promise;
+      return { status: 'idle', lastMessage: 'finished' };
+    },
+  });
+  const running = run(fake, `return await agent("wait for abort", ${workflowSelection});`, {
+    runId: id, signal: controller.signal, timeoutMs: 10_000,
+  });
+  await until(() => waiting, 'workflow agent to start waiting');
+  assert.equal((await readRun(id)).status, 'running');
+  controller.abort();
+  finish.resolve();
+
+  const result = await running;
+  const meta = await readRun(id);
+  assert.match(result.error, /Plugin đã dừng/);
+  assert.equal(meta.status, 'aborted');
+  assert.equal(meta.error, result.error);
+  assert.ok(meta.endedAt >= meta.startedAt);
+  assert.equal(existsSync(join(runsRoot(), id, 'result.json')), false);
+  assert.deepEqual(fake.notifications, []);
+});
+
+test('plugin startup marks abandoned runs interrupted and prunes expired runs from disk', async (t) => {
+  const abandoned = randomUUID();
+  const expired = randomUUID();
+  const recent = randomUUID();
+  for (const id of [abandoned, expired, recent]) {
+    await createRun({ runId: id, workflow: 'Previous workflow', sourceHash: 'fixture', callerId, workspaceId });
+  }
+  const expiredMeta = await updateRun(expired, { status: 'done' });
+  await updateRun(recent, { status: 'done' });
+  const expiredDir = join(runsRoot(), expired);
+  await writeFile(join(expiredDir, 'run.json'), JSON.stringify({
+    ...expiredMeta, updatedAt: Date.now() - 8 * 24 * 60 * 60 * 1000,
+  }));
+  await writeFile(join(expiredDir, 'result.json'), JSON.stringify('expired result'));
+  assert.equal((await readRun(abandoned)).status, 'running');
+  assert.ok(existsSync(join(expiredDir, 'result.json')));
+
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const agent = { id: callerId, workspaceId, cwd: tmpdir(), metadata: {} };
+  // The registered tool waits for startup recovery and pruning before reading.
+  const response = await execute(hooks, fake, agent, 'read_workflow_result', { runId: abandoned });
+  assert.deepEqual(response, { isError: true, text: 'Run chưa có kết quả.' });
+  const interrupted = await readRun(abandoned);
+  assert.equal(interrupted.status, 'interrupted');
+  assert.ok(interrupted.endedAt >= interrupted.startedAt);
+  assert.equal((await readRun(recent)).status, 'done');
+  assert.equal(existsSync(expiredDir), false);
+});
 
 function append(state, turnId, item) {
   const seq = state.entries.length + 1;
@@ -521,7 +716,7 @@ async function verifyWorkerWorkflow(t, deliveryFails = false) {
   });
   const main = fake.register({ id: 'main', cwd: directory, workspaceId, status: 'idle', metadata: {} });
   const created = await execute(hooks, fake, main.agent, 'create_worker', {
-    title: 'Worker test', task: 'Chạy workflow.', agent: 'explorer',
+    title: 'Worker test', task: 'Chạy workflow.', agent: 'explorer', ...codexSelection,
   });
   assert.ok(!created.isError, created.text);
   const [workerRequest] = fake.children;
@@ -531,7 +726,7 @@ async function verifyWorkerWorkflow(t, deliveryFails = false) {
   append(worker, 'initial-worker-turn', { type: 'assistant_message', text: 'Worker is waiting' });
 
   const scriptPath = 'worker-test.workflow.js';
-  await writeFile(join(directory, scriptPath), script('return agent("probe", { model: "codex/gpt-6.2-sol" });'));
+  await writeFile(join(directory, scriptPath), script(`return agent("probe", { ...${workflowSelection}, agentType: "verifier" });`));
   const response = await execute(hooks, fake, worker.agent, 'run_workflow', { scriptPath });
   const id = response.structuredContent?.runId;
   assert.match(id, uuid);
@@ -545,8 +740,9 @@ async function verifyWorkerWorkflow(t, deliveryFails = false) {
   );
   appendReceipt(worker, 'worker-permission-turn', permission);
   const child = fake.children[1];
-  assert.equal(child.request.config.modeId, agentProfiles.verifier.modeId);
-  assert.match(child.request.config.systemPrompt, /Không dùng các công cụ tương đương với: Write, Edit/);
+  assert.equal(child.request.config.modeId, modeIds.codex[agentProfiles.verifier.mode]);
+  assert.equal(child.request.config.systemPrompt, launched(agentProfiles.verifier, 'codex'));
+  assert.equal(child.request.config.options, undefined);
 
   if (deliveryFails) {
     await until(() => failedResultId, 'failed workflow delivery');
@@ -597,7 +793,7 @@ async function verifyMemberReceipt(t, restoreAfterAck, missingReceipt = false) {
   let { hooks, stop } = pluginHooks(t);
   const fake = fakePaseo();
   const main = fake.register({ id: 'main', workspaceId, cwd: tmpdir(), status: 'idle', metadata: {} });
-  const delegated = { title: 'Lead', task: 'Điều phối team.', agent: 'explorer' };
+  const delegated = { title: 'Lead', task: 'Điều phối team.', agent: 'explorer', ...codexSelection };
   const leadResult = await execute(hooks, fake, main.agent, 'create_worker', delegated);
   assert.ok(!leadResult.isError, leadResult.text);
   const lead = fake.agents.get(fake.children[0].id);
@@ -699,16 +895,6 @@ test('unmatched receipt reports an idle lead as unverified before the six-hour d
   verifyMemberReceipt(t, false, true));
 
 const workerInput = { title: 'Worker động', task: 'Kiểm tra phần việc.' };
-const workerModels = {
-  codex: [
-    { id: 'gpt-6.2-sol', thinkingOptionIds: ['low', 'medium', 'high'] },
-    { id: 'gpt-6.2-astra', thinkingOptionIds: ['medium', 'high'] },
-  ],
-  claude: [
-    { id: 'claude-sonnet-5-5', thinkingOptionIds: ['low', 'medium', 'high'] },
-  ],
-};
-
 function workerToolFixture(t) {
   const { hooks } = pluginHooks(t);
   const fake = fakePaseo({ models: workerModels });
@@ -767,67 +953,964 @@ test('create_worker launches Codex and Claude with provider-specific mode and se
   assert.deepEqual(fake.modelRequests, ['codex', 'claude']);
 });
 
-test('create_worker keeps the dedicated agent profile when the workflow declares agent frontmatter', async (t) => {
+function assertHostChoices(text, provider) {
+  for (const { id, thinkingOptionIds } of workerModels[provider]) {
+    assert.ok(text.includes(`${id}: ${thinkingOptionIds.join(', ')}`), text);
+  }
+}
+
+test('Codex launch carries a read-only role restriction in the system prompt', () => {
+  const config = agentLaunchConfig({
+    ...agentProfiles.explorer,
+    provider: 'codex',
+    model: 'gpt-6.2-sol',
+    thinkingOptionId: 'low',
+    modeId: 'auto-review',
+  });
+  assert.ok(config.systemPrompt.endsWith(readOnlyReminder));
+  assert.equal(config.options?.disallowedTools, undefined);
+});
+
+test('workflow agent validates model and effort and applies the role across providers', async () => {
+  const fake = fakePaseo();
+  const result = await run(fake, `
+    return [
+      await agent("missing model", { provider: "codex", effort: args.codex.effort, agentType: "worker" }),
+      await agent("missing effort", { model: args.qualifiedModel, agentType: "worker" }),
+      await agent("Default explorer"),
+      await agent("Verifier with custom effort", { agentType: "verifier", effort: "high" }),
+      await agent("Codex verifier", {
+        model: args.qualifiedModel, effort: args.codex.effort, agentType: "verifier",
+      }),
+      await agent("Claude verifier", { ...args.claude, agentType: "verifier" }),
+    ];
+  `, { args: {
+    codex: codexSelection, claude: claudeSelection,
+    qualifiedModel: codexSelection.provider + '/' + codexSelection.model,
+  } });
+
+  assert.deepEqual(result, { value: [null, null, 'Default explorer', 'Verifier with custom effort', 'Codex verifier', 'Claude verifier'], created: 4, spent: 0 });
+  assertNotification(fake, runId, result.value);
+  const { text } = fake.notifications[0];
+  assert.match(text, /Agent 1: .*Cần truyền model/);
+  assert.match(text, /Agent 2: .*Cần truyền effort/);
+  assertHostChoices(text, 'codex');
+  const configs = fake.children.map(({ request }) => request.config);
+  assert.deepEqual(configs.slice(0, 2).map(({ provider, thinkingOptionId }) => [provider, thinkingOptionId]), [
+    ['claude/claude-haiku-5-5', 'low'], ['codex/gpt-6.2-sol', 'high'],
+  ]);
+  assert.deepEqual(configs.slice(2), [
+    {
+      provider: 'codex/gpt-6.2-sol', thinkingOptionId: 'low', modeId: 'auto-review',
+      systemPrompt: launched(agentProfiles.verifier, 'codex'), options: undefined,
+    },
+    {
+      provider: 'claude/claude-sonnet-5-5', thinkingOptionId: 'high', modeId: 'auto',
+      systemPrompt: launched(agentProfiles.verifier, 'claude'), options: roleOptions('claude', agentProfiles.verifier),
+    },
+  ]);
+});
+
+test('bundled review-verify rejects matching explicit providers before spawning', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  const fake = fakePaseo();
+  const result = await run(fake, '', { workflow, args: { reviewer: codexSelection, verifier: codexSelection } });
+  assert.match(result.error, /provider khác reviewer/);
+  assert.equal(fake.children.length, 0);
+});
+
+test('bundled review-verify uses separate selections for review and verification', async () => {
+  const finding = { id: 'F1', severity: 'High', location: 'fixture.js', issue: 'Issue', evidence: 'Diff' };
+  const fake = fakePaseo({
+    waitForFinish({ title }) {
+      const response = title === 'Review diff'
+        ? { findings: [finding] }
+        : { verdicts: [{ id: finding.id, verdict: 'confirmed', evidence: 'Test' }] };
+      return { status: 'idle', lastMessage: JSON.stringify(response) };
+    },
+  });
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  const result = await run(fake, '', {
+    workflow, args: { reviewer: claudeSelection, verifier: codexSelection },
+  });
+
+  assert.deepEqual(result, {
+    value: { findings: [{ ...finding, verdict: 'confirmed', verification: 'Test' }], refuted: 0 },
+    created: 2, spent: 0,
+  });
+  const [reviewer, verifier] = fake.children.map(({ request }) => request);
+  assert.equal(reviewer.config.provider, 'claude/claude-sonnet-5-5');
+  assert.equal(reviewer.config.thinkingOptionId, 'high');
+  assert.equal(reviewer.config.systemPrompt, launched(agentProfiles['code-reviewer'], 'claude'));
+  assert.equal(verifier.config.provider, 'codex/gpt-6.2-sol');
+  assert.equal(verifier.config.thinkingOptionId, 'low');
+  assert.equal(verifier.config.systemPrompt, launched(agentProfiles.verifier, 'codex'));
+  assert.ok(verifier.prompt.includes(JSON.stringify(finding)));
+
+  const defaults = await run(fake, '', { workflow, args: {} });
+  assert.deepEqual(defaults, result);
+  assert.deepEqual(fake.children.slice(2).map(({ request: { config } }) => [config.provider, config.thinkingOptionId]), [
+    ['claude/claude-opus-5-5', 'high'], ['codex/gpt-6.2-sol', 'medium'],
+  ]);
+});
+
+test('create_worker uses specialist defaults and accepts partial overrides', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'utracode-dedicated-agent-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const { hooks } = pluginHooks(t);
-  const fake = fakePaseo({ models: workerModels });
+  const fake = fakePaseo();
   const main = { id: 'main', workspaceId, cwd: directory, metadata: {} };
-  await writeFile(join(directory, 'review.md'), '---\nagent: code-reviewer\n---\nReview the changes.\n');
-  const override = { provider: 'codex', model: 'gpt-6.2-sol', effort: 'low' };
-  for (const selection of [{}, { agent: 'code-reviewer' }]) {
-    const result = await execute(hooks, fake, main, 'create_worker', {
-      ...workerInput, ...override, ...selection, workflow: 'review.md',
+  await writeFile(join(directory, 'review.md'), [
+    '---', 'agent: code-reviewer', 'team:', '  - agent: verifier',
+    '    role: Verify findings', '    when: Findings need verification', '---', 'Review the changes.',
+  ].join('\n'));
+
+  for (const { input, role, selection, mode, options } of [
+    { input: { workflow: 'review.md', agent: 'verifier' }, role: 'verifier',
+      selection: codexSelection, mode: 'auto-review', options: undefined },
+    { input: { workflow: 'review.md' }, role: 'code-reviewer',
+      selection: claudeSelection, mode: 'auto', options: roleOptions('claude', agentProfiles['code-reviewer']) },
+  ]) {
+    const create = (fields) => execute(hooks, fake, main, 'create_worker', {
+      ...workerInput, ...input, ...fields,
     });
+    const { provider, model, effort } = selection;
+    const count = fake.children.length;
+    const defaults = await create({});
+    assert.ok(!defaults.isError, defaults.text);
+    const defaultProfile = agentProfiles[role];
+    const defaultConfig = fake.children.at(-1).request.config;
+    assert.equal(defaultConfig.provider, defaultProfile.provider + '/' + defaultProfile.model);
+    assert.equal(defaultConfig.thinkingOptionId, defaultProfile.effort);
+
+    const result = await create({ model, effort });
     assert.ok(!result.isError, result.text);
-    const { config } = fake.children.at(-1).request;
-    const profile = agentProfiles['code-reviewer'];
-    assert.equal(config.provider, profile.provider + '/' + profile.model);
-    assert.equal(config.thinkingOptionId, profile.thinkingOptionId);
-    assert.equal(config.modeId, profile.modeId);
+    assert.equal(fake.children.length, count + 2);
+    const { config, prompt } = fake.children.at(-1).request;
+    assert.deepEqual(config, {
+      provider: provider + '/' + model,
+      thinkingOptionId: effort,
+      modeId: mode,
+      options,
+      systemPrompt: launched(agentProfiles[role], provider, workerSystemPrompt(agentProfiles[role])),
+    });
+    if (role === 'code-reviewer') assert.match(prompt, /Verify findings/);
   }
-  assert.equal(fake.children.length, 2);
+  assert.deepEqual(fake.modelRequests, ['codex', 'claude']);
+});
+
+test('create_workflow_maker uses defaults and accepts an effort override', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const create = (selection) => execute(hooks, fake, main, 'create_workflow_maker', {
+    task: 'Chọn workflow.', ...selection,
+  });
+  const { provider, model, effort } = claudeSelection;
+  const defaults = await create({});
+  assert.ok(!defaults.isError, defaults.text);
+  assert.equal(fake.children[0].request.config.provider, provider + '/' + model);
+  assert.equal(fake.children[0].request.config.thinkingOptionId, 'medium');
+
+  const result = await create({ effort });
+  assert.ok(!result.isError, result.text);
+  const { request } = fake.children.at(-1);
+  assert.equal(request.config.provider, provider + '/' + model);
+  assert.equal(request.config.thinkingOptionId, effort);
+  assert.equal(request.config.modeId, 'auto');
+  assert.equal(request.config.systemPrompt, launched(workflowMaker, 'claude'));
+});
+
+
+const customAgent = {
+  id: 'data-analyst', name: 'Data Analyst', notes: 'Phân tích dữ liệu.', mode: 'default',
+  disallowedTools: ['Write'], systemPrompt: '# Analyst\n\nChỉ đọc dữ liệu.',
+};
+
+async function hostLibrary(t) {
+  // contribute() and this library share the isolated daemon home from isolate-home.mjs.
+  const library = createLibrary();
+  t.after(() => rm(library.dataDir, { recursive: true, force: true }));
+  await library.agents.save(customAgent, false);
+  await library.workflows.save({
+    kind: 'guide', id: 'triage', description: 'Phân loại issue.', agent: customAgent.id,
+    team: [{ agent: 'verifier', role: 'Kiểm chứng kết luận', when: 'có kết luận cần kiểm' }],
+    content: 'Đọc issue rồi phân loại.',
+  }, false);
+  return library;
+}
+
+test('create_worker and read_workflow use agents and workflows saved on the host', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'utracode-custom-library-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const library = await hostLibrary(t);
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const main = { id: 'main', workspaceId, cwd: directory, metadata: {} };
+  const create = (input) => execute(hooks, fake, main, 'create_worker', { ...workerInput, ...claudeSelection, ...input });
+  const expectedConfig = {
+    provider: 'claude/claude-sonnet-5-5', thinkingOptionId: 'high', modeId: 'default',
+    options: { disallowedTools: ['Write'] }, systemPrompt: workerSystemPrompt(customAgent),
+  };
+
+  for (const [fields, error] of [
+    [{}, /Cần truyền provider và model/],
+    [{ provider: 'claude' }, /Cần truyền model/],
+    [{ provider: 'claude', model: claudeSelection.model }, /Cần truyền effort/],
+  ]) {
+    const result = await execute(hooks, fake, main, 'create_worker', { ...workerInput, agent: customAgent.id, ...fields });
+    assert.equal(result.isError, true);
+    assert.match(result.text, error);
+  }
+  assert.equal(fake.children.length, 0);
+
+  // Both the utracode: reference and the bare ID reach the host workflow and its custom lead.
+  for (const workflow of ['utracode:triage', 'triage']) {
+    const result = await create({ workflow });
+    assert.ok(!result.isError, result.text);
+    const { config, prompt } = fake.children.at(-1).request;
+    assert.deepEqual(config, expectedConfig);
+    assert.match(prompt, /## Workflow utracode:triage\n\nĐọc issue rồi phân loại\./);
+    assert.match(prompt, /`verifier` — Kiểm chứng kết luận/);
+  }
+  assert.deepEqual((await create({ agent: customAgent.id })).isError, undefined);
+  assert.deepEqual(fake.children.at(-1).request.config, expectedConfig);
+
+  // A custom definition overrides the bundled agent with the same ID.
+  await library.agents.save({ ...customAgent, id: 'explorer', mode: 'auto', disallowedTools: [] }, false);
+  assert.ok(!(await create({ agent: 'explorer' })).isError);
+  assert.equal(fake.children.at(-1).request.config.systemPrompt, workerSystemPrompt({ ...customAgent, id: 'explorer' }));
+
+  // The repo layer wins over the host, and a repo file cannot grant bypass.
+  const repoAgent = (mode) => `---\nname: explorer\ndescription: Repo\nmode: ${mode}\n---\n\nRepo explorer.\n`;
+  await mkdir(join(directory, '.utracode', 'agents', 'explorer'), { recursive: true });
+  await mkdir(join(directory, '.utracode', 'workflows'), { recursive: true });
+  await writeFile(join(directory, '.utracode', 'agents', 'explorer', 'AGENT.md'), repoAgent('auto'));
+  assert.ok(!(await create({ agent: 'explorer' })).isError);
+  assert.ok(fake.children.at(-1).request.config.systemPrompt.startsWith('Repo explorer.\n\n'));
+  await writeFile(join(directory, '.utracode', 'agents', 'explorer', 'AGENT.md'), repoAgent('bypass'));
+  const children = fake.children.length;
+  const rejected = await create({ agent: 'explorer' });
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.text, /không được dùng mode bypass/);
+  assert.equal(fake.children.length, children);
+
+  await writeFile(
+    join(directory, '.utracode', 'workflows', 'triage.md'),
+    '---\ndescription: Repo triage\nagent: verifier\n---\n\nRepo steps.\n',
+  );
+  assert.ok(!(await create({ workflow: 'triage' })).isError);
+  const repoRequest = fake.children.at(-1).request;
+  assert.match(repoRequest.prompt, /Đọc và áp dụng `\.utracode\/workflows\/triage\.md`/);
+  assert.equal(repoRequest.config.systemPrompt, launched(agentProfiles.verifier, 'claude', workerSystemPrompt(agentProfiles.verifier)));
+
+  const missing = await create({ workflow: 'utracode:missing' });
+  assert.equal(missing.isError, true);
+
+  // A host workflow whose lead was deleted reports the gap instead of running as a dynamic Worker.
+  await library.workflows.save({
+    kind: 'guide', id: 'orphan', description: 'Mồ côi.', agent: customAgent.id, team: [], content: 'Bước.',
+  }, false);
+  await library.agents.remove(customAgent.id);
+  const beforeOrphan = fake.children.length;
+  const orphan = await create({ workflow: 'utracode:orphan' });
+  assert.equal(orphan.isError, true);
+  assert.match(orphan.text, /agent "data-analyst" nhưng agent này không còn trên host/);
+  assert.equal(fake.children.length, beforeOrphan);
+  assert.ok(!(await create({ workflow: 'utracode:orphan', agent: 'verifier' })).isError);
+  const listed = await execute(hooks, fake, main, 'read_workflow', {});
+  assert.match(listed.text, /^- triage — Phân loại issue\.$/m);
+  assert.match(listed.text, /^- code-review — /m);
+  assert.match(listed.text, /^- utracode:review-verify — /m);
+  assert.match((await execute(hooks, fake, main, 'read_workflow', { id: 'triage' })).text, /Đọc issue rồi phân loại\./);
+});
+
+test('run_workflow loads a host script and gives its agents custom roles', async (t) => {
+  const library = await hostLibrary(t);
+  await library.workflows.save({
+    kind: 'script', id: 'analyze',
+    content: script(`return await agent("Phân tích", { agentType: "data-analyst", ...${workflowSelection} });`),
+  }, false);
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  fake.register({ id: 'main', status: 'idle', metadata: {} });
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const result = await execute(hooks, fake, main, 'run_workflow', { name: 'utracode:analyze' });
+  assert.ok(!result.isError, result.text);
+  await fake.notification;
+  const [{ request }] = fake.children;
+  assert.equal(request.config.modeId, modeIds.codex.default);
+  assert.ok(request.config.systemPrompt.startsWith(customAgent.systemPrompt));
+});
+
+test('agents created from a custom host profile start at depth 1', async (t) => {
+  await hostLibrary(t);
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const create = (systemPrompt) => hooks.get('agent.create.before')(
+    { request: { config: { systemPrompt }, metadata: {} } }, { paseo: fake.paseo },
+  );
+  const specialist = await create(workerSystemPrompt(customAgent));
+  assert.equal(specialist.metadata[workerDepthKey], 1);
+  assert.equal(await create(`${customAgent.systemPrompt}\n\nKhác.`), undefined);
+  assert.ok(workerSystemPrompt(customAgent).includes(workerHandoff));
+});
+
+
+test('missing workflow default selects a same-provider model and ranks model and effort choices', async (t) => {
+  const first = { id: 'first', thinkingOptionIds: ['high', 'medium', 'low'] };
+  const preferred = { id: 'preferred', isDefault: true };
+  for (const { name, models, model, effort } of [
+    {
+      name: 'default model wins and a supported original effort is retained',
+      models: [first, { ...preferred, thinkingOptions: [{ id: 'medium', isDefault: true }, { id: 'low' }] }],
+      model: 'preferred', effort: 'low',
+    },
+    {
+      name: 'default effort wins over medium when original effort is unavailable',
+      models: [first, { ...preferred, thinkingOptions: [{ id: 'medium' }, { id: 'high', isDefault: true }] }],
+      model: 'preferred', effort: 'high',
+    },
+    {
+      name: 'first model wins without a default and medium wins without an effort default',
+      models: [{ ...first, thinkingOptionIds: ['high', 'medium'] }, { id: 'second', thinkingOptionIds: ['low'] }],
+      model: 'first', effort: 'medium',
+    },
+    {
+      name: 'first effort wins without a supported original, default or medium',
+      models: [{ ...first, thinkingOptionIds: ['high', 'extra'] }],
+      model: 'first', effort: 'high',
+    },
+  ]) {
+    await t.test(name, async () => {
+      const fake = fakePaseo({
+        models: { ...workerModels, claude: models, codex: [{ ...workerModels.codex[0], isDefault: true }] },
+      });
+      const result = await run(fake, 'return await agent("Explore");');
+
+      assert.deepEqual(result, { value: 'Explore', created: 1, spent: 0 });
+      const [{ request: { config } }] = fake.children;
+      assert.equal(config.provider, 'claude/' + model);
+      assert.equal(config.thinkingOptionId, effort);
+      assert.deepEqual(fake.modelRequests, ['claude']);
+      assert.ok(fake.notifications[0].text.includes(
+        `Đã dùng claude/${model} thay cho claude/claude-haiku-5-5 vì Model "claude-haiku-5-5" không hợp lệ`,
+      ));
+    });
+  }
+});
+
+test('workflow default switches providers on unavailability or exhausted quota', async (t) => {
+  for (const { name, options, reason } of [
+    {
+      name: 'unavailable',
+      options: { availability: [{ provider: 'claude', available: false }, { provider: 'codex', available: true }] },
+      reason: 'không khả dụng',
+    },
+    {
+      name: 'exhausted quota window',
+      options: { usage: [{ providerId: 'claude', status: 'available', windows: [{ usedPct: 100, remainingPct: 0 }] }] },
+      reason: 'đã hết quota',
+    },
+    {
+      name: 'exhausted quota balance',
+      options: { usage: [{ providerId: 'claude', status: 'available', windows: [], balances: [{ remaining: 0 }] }] },
+      reason: 'đã hết quota',
+    },
+  ]) {
+    await t.test(name, async () => {
+      const fake = fakePaseo(options);
+      const result = await run(fake, 'return await agent("Explore");');
+
+      assert.deepEqual(result, { value: 'Explore', created: 1, spent: 0 });
+      assert.deepEqual(fake.modelRequests, ['codex']);
+      assert.equal(fake.children[0].request.config.provider, 'codex/gpt-6.2-sol');
+      assert.ok(fake.notifications[0].text.includes(
+        `Đã dùng codex/gpt-6.2-sol thay cho claude/claude-haiku-5-5 vì provider claude ${reason}`,
+      ));
+    });
+  }
+});
+
+test('provider limit matching accepts human messages and provider error codes', () => {
+  for (const error of [
+    'HTTP 429', 'Rate limit reached', 'exceeded your current quota', 'usage limit',
+    'rate_limit_exceeded', 'insufficient_quota', 'usage_limit_reached', 'overloaded_error', 'RESOURCE_EXHAUSTED',
+  ]) assert.equal(isModelLimitError(error), true, error);
+  for (const error of [null, 'HTTP 500', 'bad authentication', 'ref 42901', 'notarate_limit', 'unquoted']) {
+    assert.equal(isModelLimitError(error), false, String(error));
+  }
+});
+
+test('a successful workflow agent answer survives an earlier provider error', async () => {
+  const fake = fakePaseo({
+    waitForFinish: () => ({ status: 'idle', lastMessage: 'Completed' }),
+    refresh: () => ({ agent: { status: 'idle', lastError: 'rate_limit_exceeded' } }),
+  });
+  const result = await run(fake, 'return await agent("Explore");');
+
+  assert.deepEqual(result, { value: 'Completed', created: 1, spent: 0 });
+  assert.doesNotMatch(fake.notifications[0].text, /Đã dùng/);
+});
+
+test('workflow agent retries a default model once on 429 and archives both attempts', async (t) => {
+  for (const secondFails of [false, true]) {
+    await t.test(secondFails ? 'second 429 ends the call' : 'retry returns an answer', async () => {
+      const fake = fakePaseo({
+        waitForFinish(request) {
+          const failed = request.config.provider === 'claude/claude-haiku-5-5' || secondFails;
+          return failed ? { status: 'error' } : { status: 'idle', lastMessage: 'Recovered' };
+        },
+        refresh(request) {
+          const failed = request.config.provider === 'claude/claude-haiku-5-5' || secondFails;
+          return { agent: { status: 'idle', lastError: failed ? 'HTTP 429 Too Many Requests' : null } };
+        },
+      });
+      const result = await run(fake, 'return await agent("Explore");');
+
+      assert.deepEqual(result, { value: secondFails ? null : 'Recovered', created: 2, spent: 0 });
+      assert.deepEqual(fake.children.map(({ request, archives, waits, retries }) =>
+        [request.config.provider, archives, waits, retries]), [
+        ['claude/claude-haiku-5-5', 1, 1, []],
+        ['claude/claude-sonnet-5-5', 1, 1, []],
+      ]);
+      assert.match(fake.notifications[0].text, /Đã dùng claude\/claude-sonnet-5-5 thay cho claude\/claude-haiku-5-5 vì HTTP 429/);
+    });
+  }
+});
+
+test('workflow agent keeps explicit model selection on validation and 429 errors', async () => {
+  const fake = fakePaseo({ waitForFinish: () => ({ status: 'error', error: 'HTTP 429' }) });
+  const result = await run(fake, `
+    return [
+      await agent("Missing explicit model", { provider: "claude", model: "missing", effort: "low" }),
+      await agent("Explicit model matches the default", { model: "claude/claude-haiku-5-5" }),
+      await agent("Explicit provider matches the default", { provider: "claude" }),
+    ];
+  `);
+
+  assert.deepEqual(result, { value: [null, null, null], created: 2, spent: 0 });
+  assert.deepEqual(fake.children.map(({ request, archives }) => [request.config.provider, archives]), [
+    ['claude/claude-haiku-5-5', 1],
+    ['claude/claude-haiku-5-5', 1],
+  ]);
+  const { text } = fake.notifications[0];
+  assert.match(text, /Model "missing" không hợp lệ/);
+  assert.match(text, /HTTP 429/);
+  assert.doesNotMatch(text, /Đã dùng/);
+});
+
+test('workflow launch rejects another provider without a model and conflicting model prefixes', async () => {
+  const fake = fakePaseo();
+  const result = await run(fake, `
+    return [
+      await agent("Missing model override", { provider: "codex" }),
+      await agent("Conflicting model prefix", { provider: "codex", model: "claude/claude-haiku-5-5" }),
+    ];
+  `);
+
+  assert.deepEqual(result, { value: [null, null], created: 0, spent: 0 });
+  assert.deepEqual(fake.modelRequests, []);
+  assert.match(fake.notifications[0].text, /Cần truyền model cho provider codex/);
+  assert.match(fake.notifications[0].text, /Provider "codex" mâu thuẫn với tiền tố "claude"/);
+});
+
+test('create_worker reports a 429 to Main with a model suggestion and creates no replacement', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const { agent: main } = fake.register({ id: 'main', workspaceId, cwd: tmpdir(), status: 'idle', metadata: {} });
+  const result = await execute(hooks, fake, main, 'create_worker', { ...workerInput, agent: 'explorer' });
+  assert.ok(!result.isError, result.text);
+  const [child] = fake.children;
+  assert.equal(child.request.config.provider, 'claude/claude-haiku-5-5');
+  const worker = fake.agents.get(child.id);
+  setTurn(worker, null);
+  worker.agent.status = 'error';
+  worker.agent.lastError = 'HTTP 429 Too Many Requests';
+
+  const summary = await until(() => messagesTo(fake, main.id, /HTTP 429/)[0], 'worker rate-limit notification');
+  await until(() => worker.agent.metadata[notificationKey]?.notified, 'worker notification metadata');
+  assert.deepEqual(fake.notifications, [summary]);
+  assert.equal(summary.options.sourceAgentId, child.id);
+  assert.match(summary.text, /Model dự phòng được đề xuất: claude\/claude-sonnet-5-5, effort low/);
+  assert.equal(fake.children.length, 1);
+  assert.equal(child.archives, 0);
+});
+
+test('bundled review-verify avoids the reviewer provider: switches providers, else verifies on the same one and says so', async (t) => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  const finding = { id: 'F1', severity: 'High', location: 'fixture.js', issue: 'Issue', evidence: 'Diff' };
+  const confirmed = { ...finding, verdict: 'confirmed', verification: 'Đã kiểm chứng' };
+  const uncertain = { ...finding, verdict: 'uncertain', verification: null };
+  const sameProviderNote = /Kiểm chứng cùng provider \((codex|claude)\)/;
+  const codexReviewer = async (id) => id === 'code-reviewer' ? { ...agentProfiles[id], ...codexSelection } : agentProfiles[id];
+  for (const { name, args = {}, models, resolveAgent, launches, limitReviewer, value, same } of [
+    {
+      name: 'same profile default provider: verifier switches to the other provider default model',
+      resolveAgent: codexReviewer,
+      launches: ['codex/gpt-6.2-sol', 'claude/claude-sonnet-5-5'],
+      value: { findings: [confirmed], refuted: 0 },
+    },
+    {
+      name: 'reviewer falls back to the verifier default provider and the other provider is unavailable: same-provider verification is flagged',
+      models: { ...workerModels, claude: [] },
+      launches: ['codex/gpt-6.2-sol', 'codex/gpt-6.2-sol'],
+      same: 'codex',
+    },
+    {
+      name: 'reviewer retries on the verifier default provider: verifier moves to the provider reviewer left',
+      models: { ...workerModels, claude: [workerModels.claude[1]] },
+      launches: ['claude/claude-opus-5-5', 'codex/gpt-6.2-sol', 'claude/claude-opus-5-5'],
+      limitReviewer: true,
+      value: { findings: [confirmed], refuted: 0 },
+    },
+    {
+      name: 'verifier default provider has no model and the fallback would reuse the reviewer provider: same-provider verification is flagged',
+      models: { ...workerModels, codex: [] },
+      launches: ['claude/claude-opus-5-5', 'claude/claude-sonnet-5-5'],
+      same: 'claude',
+    },
+    {
+      name: 'an explicit verifier provider equal to the effective reviewer provider stays an error (no spawn)',
+      args: { verifier: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' } },
+      launches: ['claude/claude-opus-5-5'],
+      value: { findings: [uncertain], refuted: 0 },
+      error: true,
+    },
+  ]) {
+    await t.test(name, async () => {
+      const fake = fakePaseo({
+        models,
+        waitForFinish({ title, config }) {
+          if (title === 'Review diff') {
+            if (limitReviewer && config.provider.startsWith('claude/')) return { status: 'error', error: 'HTTP 429' };
+            return { status: 'idle', lastMessage: JSON.stringify({ findings: [finding] }) };
+          }
+          return { status: 'idle', lastMessage: JSON.stringify({ verdicts: [{ id: 'F1', verdict: 'confirmed', evidence: 'Đã kiểm chứng' }] }) };
+        },
+      });
+      const result = await run(fake, '', { workflow, args, resolveAgent });
+
+      assert.deepEqual(fake.children.map(({ request }) => request.config.provider), launches);
+      const expected = value ?? { findings: [confirmed], refuted: 0 };
+      if (same) {
+        assert.equal(result.value.verification, `Kiểm chứng cùng provider (${same}): provider khác không khả dụng.`);
+        assert.deepEqual({ ...result.value, verification: undefined }, { ...expected, verification: undefined });
+        assert.match(fake.notifications[0].text, sameProviderNote);
+      } else {
+        assert.deepEqual(result.value, expected);
+      }
+      if (name.startsWith('an explicit')) assert.match(fake.notifications[0].text, /provider khác reviewer/i);
+    });
+  }
+});
+
+test('create_worker requires a model for a provider override and rejects a conflicting prefix', async (t) => {
+  const { fake, create } = workerToolFixture(t);
+  const override = await create({ agent: 'explorer', provider: 'codex' });
+  assert.equal(override.isError, true);
+  assert.match(override.text, /Cần truyền model cho provider codex/);
+
+  const conflict = await create({ agent: 'explorer', provider: 'codex', model: 'claude/claude-haiku-5-5' });
+  assert.equal(conflict.isError, true);
+  assert.match(conflict.text, /Provider "codex" mâu thuẫn với tiền tố "claude"/);
+  assert.equal(fake.children.length, 0);
   assert.deepEqual(fake.modelRequests, []);
 });
 
-test('installProfiles removes both legacy Worker IDs while preserving custom profiles', async () => {
-  // The client bundle resolves extensionless imports. Match that behavior for the Node test.
-  const clientModule = new URL('../client/profiles.ts', import.meta.url).href;
-  const resolver = registerHooks({
-    resolve(specifier, context, nextResolve) {
-      return nextResolve(
-        context.parentURL === clientModule && specifier === '../shared/profiles' ? specifier + '.ts' : specifier,
-        context,
-      );
+import { buildForkContext, forkContextLimit, formatForkContext } from '../server/fork-context.ts';
+
+function forkFixture(t, { provider = 'claude', model = 'claude-sonnet-5-5', thinkingOptionId = 'high', metadata = {} } = {}) {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo({ models: workerModels });
+  const caller = fake.register({
+    id: 'forker', workspaceId, cwd: tmpdir(), status: 'idle', metadata, provider, model, thinkingOptionId,
+  });
+  const create = (input) => execute(hooks, fake, caller.agent, 'create_worker', { ...workerInput, ...input });
+  return { fake, caller, create };
+}
+
+test('fork context keeps the newest entries within the byte limit', async () => {
+  const lines = Array.from({ length: 400 }, (_, i) => `dòng ${i} ` + 'ế'.repeat(1000));
+  const text = formatForkContext(lines);
+  assert.ok(Buffer.byteLength(text) <= forkContextLimit);
+  assert.ok(text.includes('dòng 399 '));
+  assert.ok(!text.includes('dòng 0 '));
+  assert.ok(text.includes('lược phần cũ'));
+  assert.ok(text.indexOf('dòng 398 ') < text.indexOf('dòng 399 '));
+  assert.ok(!formatForkContext(['một', 'hai']).includes('lược phần cũ'));
+
+  const state = { entries: [], reads: [], agent: { status: 'idle', metadata: {} } };
+  for (let i = 0; i < 300; i++) append(state, 'turn-' + i, { type: 'assistant_message', text: `tin ${i} ` + 'x'.repeat(2000) });
+  const fake = fakePaseo();
+  fake.register({ id: 'long', workspaceId, status: 'idle', metadata: {} });
+  const long = fake.agents.get('long');
+  long.entries.push(...state.entries);
+  const built = await buildForkContext(fake.paseo.agents.ref('long'));
+  assert.ok(built.bytes <= forkContextLimit);
+  assert.ok(built.text.includes('tin 299 '));
+  assert.ok(!built.text.includes('tin 0 '));
+  assert.ok(long.reads.length < 20, 'đọc dừng sớm khi đã đủ trần');
+});
+
+test('fork rejects agent or workflow and creates nothing', async (t) => {
+  const { fake, create } = forkFixture(t);
+  for (const extra of [{ agent: 'explorer' }, { workflow: 'utracode:code-review' }]) {
+    const result = await create({ fork: true, ...extra });
+    assert.equal(result.isError, true);
+    assert.ok(result.text.includes('fork'));
+  }
+  assert.equal(fake.children.length, 0);
+});
+
+test('fork inherits the caller selection, passes context as an attachment and sets depth', async (t) => {
+  const { fake, caller, create } = forkFixture(t, { metadata: { [workerDepthKey]: 1 } });
+  append(caller, 'turn-1', { type: 'user_message', text: 'Hãy sửa lỗi X' });
+  append(caller, 'turn-1', { type: 'assistant_message', text: 'Đã xem tệp Y' });
+  const result = await create({ fork: true });
+  assert.ok(!result.isError, result.text);
+  const { request } = fake.children[0];
+  assert.equal(request.config.provider, 'claude/claude-sonnet-5-5');
+  assert.equal(request.config.thinkingOptionId, 'high');
+  assert.equal(request.metadata[workerDepthKey], 2);
+  assert.equal(request.prompt, workerInput.task);
+  const [attachment] = request.attachments;
+  assert.equal(attachment.type, 'text');
+  assert.equal(attachment.contextKind, 'fork');
+  assert.ok(attachment.text.includes('Hãy sửa lỗi X') && attachment.text.includes('Đã xem tệp Y'));
+});
+
+test('fork can switch provider and is blocked at the depth limit', async (t) => {
+  const { fake, create } = forkFixture(t);
+  const other = await create({ fork: true, provider: 'codex', model: 'gpt-6.2-sol' });
+  assert.ok(!other.isError, other.text);
+  assert.equal(fake.children[0].request.config.provider, 'codex/gpt-6.2-sol');
+  assert.equal(fake.children[0].request.attachments[0].contextKind, 'fork');
+
+  const last = forkFixture(t, { metadata: { [workerDepthKey]: maxWorkerDepth - 1 } });
+  assert.ok(!(await last.create({ fork: true })).isError);
+  assert.equal(last.fake.children[0].request.metadata[workerDepthKey], maxWorkerDepth);
+
+  // Worker tầng cuối không còn công cụ create_worker nên không fork được.
+  const deep = forkFixture(t, { metadata: { [workerDepthKey]: maxWorkerDepth } });
+  await assert.rejects(deep.create({ fork: true }), /Tool is unavailable: create_worker/);
+  assert.equal(deep.fake.children.length, 0);
+});
+
+test('without fork, create_worker sends no attachments', async (t) => {
+  const { fake, create } = forkFixture(t);
+  const result = await create({ provider: 'codex', model: 'gpt-6.2-sol' });
+  assert.ok(!result.isError, result.text);
+  assert.equal('attachments' in fake.children[0].request, false);
+});
+
+async function resumeFixture(t, fake = fakePaseo()) {
+  const cwd = await mkdtemp(join(tmpdir(), 'utracode-resume-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const { hooks } = pluginHooks(t);
+  const caller = { id: callerId, workspaceId, cwd, metadata: {} };
+  const scriptPath = 'resume.workflow.js';
+  const start = (input = {}, agent = caller) =>
+    execute(hooks, fake, agent, 'run_workflow', { scriptPath, ...input });
+  async function completed(response) {
+    const id = response.structuredContent?.runId;
+    assert.match(id ?? '', uuid, response.text);
+    const message = await until(() =>
+      fake.notifications.find(({ options }) => options.messageId === id), 'result for ' + id);
+    assert.equal((await readRun(id)).status, 'done', message.text);
+    return { id, text: message.text, value: (await readResult(id)).value };
+  }
+  async function writeAgent(id, body, defaults = '') {
+    const dir = join(cwd, '.utracode', 'agents', id);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'AGENT.md'), `---\nname: ${id}\ndescription: Resume fixture\nmode: auto\n${defaults}---\n\n${body}\n`);
+  }
+  return {
+    fake, caller, start, completed, writeAgent,
+    writeScript: (body) => writeFile(join(cwd, scriptPath), script(body)),
+    readPage: (input) => execute(hooks, fake, caller, 'read_workflow_result', input),
+  };
+}
+
+test('resume uses the current script and only reruns steps with changed inputs or effective AGENT.md', async (t) => {
+  const { fake, writeScript, writeAgent, start, completed } = await resumeFixture(t);
+  const stable = `agent("stable", ${workflowSelection})`;
+  const profiled = `agent("profiled", { ...${workflowSelection}, agentType: "resume-probe" })`;
+  const source = (prompt) => `return [await ${stable}, await agent("${prompt}", ${workflowSelection}), await ${profiled}];`;
+  await writeAgent('resume-probe', 'Original definition');
+  await writeScript(source('old prompt'));
+  const original = await completed(await start());
+  assert.deepEqual(original.value, ['stable', 'old prompt', 'profiled']);
+  assert.equal(fake.children.length, 3);
+
+  await writeScript(source('new prompt'));
+  const edited = await completed(await start({ resumeFromRunId: original.id }));
+  assert.notEqual(edited.id, original.id);
+  assert.deepEqual(edited.value, ['stable', 'new prompt', 'profiled']);
+  assert.deepEqual(fake.children.slice(3).map(({ request }) => request.prompt), ['new prompt']);
+  assert.match(edited.text, /2 bước dùng cache/);
+
+  await writeAgent('resume-probe', 'Updated definition');
+  const redefined = await completed(await start({ resumeFromRunId: edited.id }));
+  assert.deepEqual(redefined.value, edited.value);
+  const launched = fake.children.slice(4);
+  assert.deepEqual(launched.map(({ request }) => request.prompt), ['profiled']);
+  assert.match(launched[0].request.config.systemPrompt, /Updated definition/);
+  assert.match(redefined.text, /2 bước dùng cache/);
+});
+
+test('chained resume preserves duplicate occurrences and fallback token savings, and reruns null', async (t) => {
+  let duplicates = 0;
+  let nullAttempts = 0;
+  const fake = fakePaseo({
+    models: { ...workerModels, claude: [workerModels.claude[0]] },
+    waitForFinish({ prompt, config }) {
+      const usage = (inputTokens, outputTokens) => ({ final: { lastUsage: { inputTokens, outputTokens } } });
+      if (prompt === 'duplicate') {
+        ++duplicates;
+        return { status: 'idle', lastMessage: 'duplicate ' + duplicates, ...usage(duplicates, 2) };
+      }
+      if (prompt === 'fallback') {
+        if (config.provider.startsWith('claude/')) {
+          return { status: 'error', error: 'HTTP 429', ...usage(3, 1) };
+        }
+        return { status: 'idle', lastMessage: 'fallback result', ...usage(5, 2) };
+      }
+      ++nullAttempts;
+      return { status: 'idle', lastMessage: nullAttempts === 1 ? null : 'recovered', ...usage(4, 1) };
     },
   });
-  let installProfiles;
-  try {
-    ({ installProfiles } = await import(clientModule));
-  } finally {
-    resolver.deregister();
+  const { writeAgent, writeScript, start, completed } = await resumeFixture(t, fake);
+  await writeAgent('resume-fallback', 'Default model fixture',
+    'provider: claude\nmodel: claude-sonnet-5-5\neffort: high\n');
+  const body = `
+    const first = await agent("duplicate", ${workflowSelection});
+    const second = await agent("duplicate", ${workflowSelection});
+    const fallback = await agent("fallback", { agentType: "resume-fallback", includeProvider: true });
+    const recovered = await agent("retry null", ${workflowSelection});
+    return { first, second, fallback, recovered, spent: budget.spent() };
+  `;
+  await writeScript(body);
+  const original = await completed(await start());
+  const expected = {
+    first: 'duplicate 1', second: 'duplicate 2',
+    fallback: { provider: 'codex', value: 'fallback result' }, recovered: null, spent: 23,
+  };
+  assert.deepEqual(original.value, expected);
+  const originalSteps = await readSteps(original.id);
+  assert.equal(originalSteps.length, 3);
+  assert.notEqual(originalSteps[0].key, originalSteps[1].key);
+  assert.deepEqual(originalSteps.map(({ inputTokens, outputTokens }) => [inputTokens, outputTokens]),
+    [[1, 2], [2, 2], [8, 3]]);
+  assert.deepEqual(fake.children.filter(({ request }) => request.prompt === 'fallback')
+    .map(({ request }) => request.config.provider), ['claude/claude-sonnet-5-5', 'codex/gpt-6.2-sol']);
+  const originalLaunches = fake.children.length;
+  assert.equal(originalLaunches, 5);
+
+  const resumed = await completed(await start({ resumeFromRunId: original.id }));
+  assert.deepEqual(resumed.value, { ...expected, recovered: 'recovered', spent: 5 });
+  assert.deepEqual(fake.children.slice(originalLaunches).map(({ request }) => request.prompt), ['retry null']);
+  assert.match(resumed.text, /3 bước dùng cache, tiết kiệm 18 token/);
+  const resumedSteps = await readSteps(resumed.id);
+  assert.deepEqual(resumedSteps.slice(0, 3), originalSteps);
+  assert.equal(resumedSteps.length, 4);
+
+  await writeScript(body
+    .replace('agentType: "resume-fallback", includeProvider: true', 'includeProvider: true, agentType: "resume-fallback"')
+    .replace('return { first', `const miss = await agent("budget miss", ${workflowSelection});
+    return { miss, first`));
+  const chained = await completed(await start({ resumeFromRunId: resumed.id, budget: { maxTokens: 0 } }));
+  assert.deepEqual(chained.value, { ...resumed.value, spent: 0, miss: null });
+  assert.match(chained.text, /4 bước dùng cache, tiết kiệm 23 token/);
+  assert.deepEqual(await readSteps(chained.id), resumedSteps);
+  assert.equal(fake.children.length, originalLaunches + 1);
+});
+
+test('resume hits cache after 50 uncached agents while rejecting another miss', async (t) => {
+  const { fake, writeScript, start, completed } = await resumeFixture(t);
+  const cached = `agent("cached", ${workflowSelection})`;
+  await writeScript(`return await ${cached};`);
+  const original = await completed(await start());
+  assert.equal(original.value, 'cached');
+  await writeScript(`
+    const misses = await parallel(Array.from({ length: 50 }, (_, i) =>
+      () => agent("miss " + i, ${workflowSelection})));
+    return [misses, await ${cached}, await agent("overflow", ${workflowSelection})];
+  `);
+
+  const resumed = await completed(await start({ resumeFromRunId: original.id }));
+  assert.deepEqual(resumed.value, [Array.from({ length: 50 }, (_, i) => 'miss ' + i), 'cached', null]);
+  assert.match(resumed.text, /1 bước dùng cache/);
+  assert.equal(fake.children.length, 51);
+});
+
+test('resume denies sibling and cross-workspace callers before abort, then waits for archive before starting as ancestor', async (t) => {
+  const finish = Promise.withResolvers();
+  let archiving = false;
+  const releaseArchive = Promise.withResolvers();
+  t.after(() => {
+    finish.resolve();
+    releaseArchive.resolve();
+  });
+  const fake = fakePaseo({
+    async waitForFinish({ prompt }) {
+      if (prompt === 'blocked') {
+        await finish.promise;
+      }
+      return { status: 'idle', lastMessage: prompt };
+    },
+    async archive({ prompt }) {
+      if (prompt !== 'blocked') return;
+      archiving = true;
+      await releaseArchive.promise;
+    },
+  });
+  const { caller, writeScript, start, completed } = await resumeFixture(t, fake);
+  const member = { ...caller, id: 'origin' };
+  const sibling = { ...member, id: 'sibling' };
+  fake.register({ ...member, labels: { [parentLabel]: 'lead' } });
+  fake.register(sibling);
+  fake.register({ ...caller, id: 'lead', labels: { [parentLabel]: caller.id } });
+  const stable = `agent("finished", ${workflowSelection})`;
+  await writeScript(`return [await ${stable}, await agent("blocked", ${workflowSelection})];`);
+  const original = await start({}, member);
+  const id = original.structuredContent?.runId;
+  assert.match(id ?? '', uuid, original.text);
+  await until(() => fake.children[1]?.waits, 'old run to block in waitForFinish');
+
+  for (const [agent, error] of [
+    [sibling, /người tạo run hoặc tổ tiên/],
+    [{ ...member, workspaceId: 'other-workspace' }, /workspace hiện tại/],
+  ]) {
+    const denied = await start({ resumeFromRunId: id }, agent);
+    assert.equal(denied.isError, true);
+    assert.match(denied.text, error);
+    assert.equal((await readRun(id)).status, 'running');
+    assert.equal(archiving, false);
+    assert.equal(fake.children[1].archives, 0);
   }
 
-  const custom = { id: 'custom-profile', name: 'Custom', provider: 'codex', model: 'gpt-6.2-sol' };
-  let agentProfiles = [
-    { ...custom, id: 'worker' },
-    { ...custom, id: 'utracode-worker' },
-    custom,
-  ];
-  const patches = [];
-  const config = {
-    async get() {
-      return { config: { agentProfiles } };
-    },
-    async patch(patch) {
-      patches.push(patch);
-      agentProfiles = patch.agentProfiles;
-    },
-  };
-  await installProfiles(config);
-  assert.deepEqual(agentProfiles.filter(({ id }) => id === 'worker' || id === 'utracode-worker'), []);
-  assert.deepEqual(agentProfiles.find(({ id }) => id === custom.id), custom);
-  assert.ok(agentProfiles.some(({ id }) => id === 'explorer'));
-  await installProfiles(config);
-  assert.equal(patches.length, 1);
+  await writeScript(`return [await ${stable}, await agent("replacement", ${workflowSelection})];`);
+  const pending = start({ resumeFromRunId: id });
+  await Promise.race([
+    until(() => archiving, 'old workflow to begin archiving'),
+    pending.then((response) => assert.fail('Resume replied before archive: ' + response.text)),
+  ]);
+  assert.equal(await Promise.race([pending, delay(50, 'still waiting')]), 'still waiting');
+  assert.equal(fake.children.length, 2);
+  assert.equal((await readRun(id)).status, 'running');
+
+  releaseArchive.resolve();
+  const resumed = await completed(await pending);
+  assert.notEqual(resumed.id, id);
+  assert.deepEqual(resumed.value, ['finished', 'replacement']);
+  assert.equal(fake.children[1].archives, 1);
+  const oldMeta = await readRun(id);
+  assert.equal(oldMeta.status, 'aborted');
+  assert.equal(oldMeta.error, `Bị huỷ để resume bởi run ${resumed.id}.`);
+  assert.ok(oldMeta.endedAt <= (await readRun(resumed.id)).startedAt);
+  // Người tạo run cũ (origin) được báo; không phải tin kết quả của chính run cũ.
+  const superseded = fake.notifications.filter(({ id: to }) => to === 'origin');
+  assert.equal(superseded.length, 1);
+  assert.match(superseded[0].text, new RegExp(`Run ${id} bị huỷ để resume bởi run ${resumed.id}`));
+  assert.equal(fake.notifications.some(({ options }) => options.messageId === id), false);
+  assert.deepEqual(fake.children.map(({ request }) => request.prompt), ['finished', 'blocked', 'replacement']);
+});
+
+test('hook recognises the real HEAD (b5fd7a3) prompts of all 11 bundled agents', async (t) => {
+  await hostLibrary(t);
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const create = (systemPrompt) => hooks.get('agent.create.before')(
+    { request: { config: { systemPrompt }, metadata: {} } }, { paseo: fake.paseo },
+  );
+  // Fixture lấy bằng `git show b5fd7a3:shared/agent-profiles.generated.ts` (agentProfiles[*].systemPrompt).
+  const head = JSON.parse(await readFile(new URL('./fixtures/head-agent-prompts.json', import.meta.url), 'utf8'));
+  assert.equal(Object.keys(head).length, 11);
+  assert.deepEqual(Object.keys(head).sort(), Object.keys(agentProfiles).sort());
+  // Chặn việc fixture âm thầm trùng bản hiện tại: ít nhất verifier và workflow-maker đã đổi thân prompt.
+  assert.notEqual(head.verifier, agentProfiles.verifier.systemPrompt);
+  assert.notEqual(head['workflow-maker'], agentProfiles['workflow-maker'].systemPrompt);
+  for (const [id, base] of Object.entries(head)) {
+    if (id === workflowMaker.id) {
+      const result = await create(base);
+      assert.equal(result?.metadata['utracode.workflowMaker'], true, id);
+      assert.equal(await create(`${base}\n\nKhác.`), undefined, id);
+      continue;
+    }
+    const result = await create(workerSystemPrompt({ id, systemPrompt: base }));
+    assert.equal(result?.metadata[workerDepthKey], 1, id);
+    assert.equal(await create(`${base}\n\nKhác.`), undefined, id);
+  }
+});
+
+test('Main resumes a tier-1 Worker run using the real snapshot shape (parent in labels), non-ancestors are denied', async (t) => {
+  const fake = fakePaseo();
+  const { caller, writeScript, start, completed } = await resumeFixture(t, fake);
+  const worker = { ...caller, id: 'worker1', parentAgentId: caller.id, metadata: { [workerDepthKey]: 1 } };
+  const stranger = { ...caller, id: 'stranger' };
+  fake.register({ ...worker, labels: { [parentLabel]: caller.id } });
+  fake.register({ ...stranger, labels: {} });
+  assert.equal('parentAgentId' in fake.agents.get('worker1').agent, true, 'tool-context field is unrelated to the snapshot under test');
+  delete fake.agents.get('worker1').agent.parentAgentId;
+  await writeScript(`return await agent("one", ${workflowSelection});`);
+  const original = await completed(await start({}, worker));
+
+  const denied = await start({ resumeFromRunId: original.id }, stranger);
+  assert.equal(denied.isError, true);
+  assert.match(denied.text, /người tạo run hoặc tổ tiên/);
+
+  const resumed = await completed(await start({ resumeFromRunId: original.id }));
+  assert.notEqual(resumed.id, original.id);
+  assert.equal(resumed.value, 'one');
+});
+
+test('run_workflow returns an error to the caller when the run record cannot be created', async (t) => {
+  const { writeScript, start } = await resumeFixture(t);
+  await writeScript('return 1;');
+  const root = runsRoot();
+  await rm(root, { recursive: true, force: true });
+  await writeFile(root, 'not a directory');
+  t.after(async () => {
+    await rm(root, { force: true });
+    await mkdir(root, { recursive: true });
+  });
+  const response = await start();
+  assert.equal(response.isError, true, response.text);
+  assert.equal(response.structuredContent, undefined);
+});
+
+test('workflow result preview and one-unit pages preserve surrogate pairs', async (t) => {
+  const { writeScript, start, completed, readPage } = await resumeFixture(t);
+  const offset = 3_999; // Opening JSON quote plus 3,998 ASCII characters.
+  const value = 'x'.repeat(offset - 1) + '🧪!';
+  await writeScript('return args;');
+  const result = await completed(await start({ args: value }));
+  assert.equal(result.value, value);
+  const json = JSON.stringify(value);
+  const preview = result.text.split('\nKết quả ')[1].split('\nTệp kết quả')[0];
+  assert.equal(preview, json.slice(0, offset) + '… (đã cắt bớt)');
+  for (const requestedOffset of [offset, offset + 1]) {
+    const page = await readPage({ runId: result.id, offset: requestedOffset, limit: 1 });
+    assert.equal(page.text, '🧪');
+    assert.deepEqual(page.structuredContent, {
+      runId: result.id, offset, nextOffset: offset + 2, totalLength: json.length, chunk: '🧪',
+    });
+  }
+});
+
+test('hook still recognises workflow-maker prompts in the legacy (parse-time) and launch-time forms', async (t) => {
+  await hostLibrary(t);
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const create = (systemPrompt) => hooks.get('agent.create.before')(
+    { request: { config: { systemPrompt }, metadata: {} } }, { paseo: fake.paseo },
+  );
+  // Dạng cũ: câu nhắc `tools` đã nằm sẵn trong prompt lúc parse (profile plugin cài trước đây).
+  const legacy = `${workflowMaker.systemPrompt}\n\n## Giới hạn công cụ\n\n- Chỉ dùng công cụ tương ứng với: Read, Grep, Glob, Write.`;
+  for (const prompt of [legacy, launched(workflowMaker, 'claude'), launched(workflowMaker, 'codex')]) {
+    const result = await create(prompt);
+    assert.ok(result && Object.values(result.metadata).includes(true), prompt);
+  }
+  assert.equal(await create(`${workflowMaker.systemPrompt}\n\nKhác.`), undefined);
 });

@@ -2,12 +2,11 @@
 name: "explorer"
 displayName: "Explorer"
 description: "Khảo sát kiến trúc của repo hoặc lần theo luồng xử lý của một tính năng."
-tools: []
 disallowedTools: ["Write", "Edit"]
-provider: "claude"
-model: "claude-haiku-5-5"
-effort: "medium"
 mode: "auto"
+provider: claude
+model: claude-haiku-5-5
+effort: low
 ---
 
 # Khảo sát codebase

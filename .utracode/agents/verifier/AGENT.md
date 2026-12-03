@@ -3,11 +3,10 @@ name: "verifier"
 displayName: "Verifier"
 description: "Thử refute các finding được giao bằng bằng chứng từ code và test."
 tools: ["Read", "Grep", "Glob", "Bash"]
-disallowedTools: ["Write", "Edit"]
-provider: "codex"
-model: "gpt-6.2-sol"
-effort: "high"
 mode: "auto"
+provider: codex
+model: gpt-6.2-sol
+effort: medium
 ---
 
 # Kiểm chứng finding
