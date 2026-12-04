@@ -137,7 +137,11 @@ Tab **Agents** có khối **Provider tạm tắt** (mỗi provider một nút b�
 
 - **Claude**: plugin chặn bằng `disallowedTools` = built-in của Claude Code − `tools` − ToolSearch ∪ `disallowedTools`. Plugin KHÔNG gửi khoá `tools` vì Paseo 0.18.2 từ chối (`Unrecognized key: "tools"`). Công cụ MCP (`mcp__*`) không bị ảnh hưởng. Danh sách built-in là hằng cố định (`claudeBuiltInTools`, `shared/profiles.ts`): built-in mới của Claude Code cần bổ sung vào đó.
 - **ToolSearch luôn được phép** (trừ khi `disallowedTools` ghi rõ): nó chỉ nạp schema công cụ MCP của Paseo như `create_worker`, `read_workflow`, `read_workflow_result`; quyền dùng thật vẫn theo từng công cụ. Built-in khác, như `Skill`, vẫn bị chặn nếu không có trong `tools`.
-- **Codex** không có cơ chế chặn: plugin chỉ thêm lời nhắc vào system prompt, nên đây là hướng dẫn chứ không phải rào chắn.
+- **Codex** không có cơ chế chặn: plugin chỉ thêm lời nhắc vào system prompt, nên đây là hướng dẫn chứ không phải rào chắn. Agent có `tools`/`disallowedTools` chạy trên Codex vẫn có thể ghi tệp. Rà ngày 2026-12-04 (Paseo 0.18.2) trước khi giữ nguyên hành vi:
+  - `inspect_provider codex` và `list_providers` chỉ liệt kê 3 mode: `auto` (workspace-write, hỏi duyệt), `auto-review` (cùng quyền workspace-write) và `full-access`. Không có mode read-only; `plan` chỉ có ở Claude và OpenCode.
+  - `toolPolicy` của Paseo (`protocol/dist/agent-types.d.ts`) chỉ có `preapproved` (cho phép trước công cụ MCP), không có đường từ chối.
+  - `providerOptions` được truyền tới provider nhưng không có khoá sandbox/approval nào được công bố cho Codex (Claude chỉ nhận `disallowedTools`).
+  - Vì vậy không ánh xạ `tools`/`disallowedTools` sang mode Codex, và không thay bằng lời dặn mạnh hơn trong prompt. Cần chặn ghi thật thì chọn agent chạy Claude (hoặc OpenCode mode `plan`); đổi lại khi Paseo thêm mode/sandbox read-only cho Codex.
 
 ### Fork
 
