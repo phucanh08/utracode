@@ -63,4 +63,4 @@ Mode đã chạy và ba điểm đáng chú ý nhất (sprint: số liệu nổi
 
 ### Kiểm chứng
 
-Lệnh git/`gh` đã chạy kèm output (sprint) đoạn nguồn đã đọc (session) hoặc danh sách `runId` đã đọc (cơ chế); ô `N/A` kèm lý do; xác nhận chỉ có báo cáo bị ghi (`git status`).
+Lệnh git/`gh` đã chạy kèm output (sprint), đoạn nguồn đã đọc (session) hoặc danh sách `runId` đã đọc (cơ chế); ô `N/A` kèm lý do; xác nhận chỉ có báo cáo bị ghi (`git status`).
