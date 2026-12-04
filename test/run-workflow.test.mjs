@@ -2277,19 +2277,22 @@ test('Main instructions carry the brief fields, push authority and acceptance ch
   }
   // N1: việc nhỏ, báo cáo 5 mục, chất vấn đề bài nêu sẵn giải pháp.
   assert.doesNotMatch(text, /kể cả khi yêu cầu rất ngắn/);
+  assert.match(text, /Việc nhỏ \([^)]*\) thì tự làm hoặc giao đúng một Worker không kèm workflow, không gọi \S*\s+hay clarify-task/);
   for (const needle of ['Việc nhỏ', 'phản hồi liên tục', 'writer', '5 mục', 'brief đã giao', 'ràng buộc từ người dùng', 'mặc định Main tự chọn', 'Defer', 'Unknown', 'nêu sẵn cách làm']) {
     assert.ok(text.includes(needle), needle);
   }
 });
 
 test('Worker prompt records labelled defaults and may challenge the Premise; clarify-task and template carry N1 fields', async (t) => {
-  const { decisionInstructions } = await import('../shared/profiles.ts');
-  assert.match(decisionInstructions, /mặc định Worker tự chọn ghi kèm nhãn/);
-  assert.match(decisionInstructions, /chất vấn lựa chọn đang dùng/);
-  assert.match(decisionInstructions, /Ràng buộc có nguồn thì không chất vấn/);
   const { hooks } = pluginHooks(t);
-  const fake = fakePaseo();
+  const fake = fakePaseo({ models: workerModels });
   const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const created = await execute(hooks, fake, main, 'create_worker', { title: 'W', task: 'x', agent: 'implementer', ...codexSelection });
+  assert.ok(!created.isError, created.text);
+  const launchedPrompt = fake.children.at(-1).request.config.systemPrompt;
+  assert.match(launchedPrompt, /mặc định Worker tự chọn ghi kèm nhãn/);
+  assert.match(launchedPrompt, /chất vấn lựa chọn đang dùng/);
+  assert.match(launchedPrompt, /Ràng buộc có nguồn thì không chất vấn/);
   const clarify = await execute(hooks, fake, main, 'read_workflow', { id: 'clarify-task' });
   for (const needle of ['Open assumptions', 'Questionable choices', '6 ô']) assert.ok(clarify.text.includes(needle), needle);
   const template = await execute(hooks, fake, main, 'read_agent_reference', { agent: 'workflow-maker', path: 'workflow-template.md' });

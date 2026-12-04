@@ -46,7 +46,7 @@ Mutation (L3): phá đúng hành vi đang được bảo vệ, xác nhận test 
 
 Regression test chưa từng đỏ trên code lỗi thì chưa phải proof.
 
-**Outcome probe (O)**: test/CI xanh chưa chứng minh outcome người dùng cần. Khi brief có Outcome quan sát được (kịch bản người dùng, lệnh, artifact), chạy đúng kịch bản đó trên SHA cuối và dán output; không chạy được thì ghi Unknown, không ghi hoàn thành. O cộng thêm vào L1–L3, không thay thế. Bug fix: đổi tham số về hướng "vá triệu chứng" (nới timeout, tăng retry, bỏ giới hạn) mà lỗi còn thì chưa phải nguyên nhân gốc; ghi kết quả thử này vào Verification.
+**Outcome probe (O)**: test/CI xanh chưa chứng minh outcome người dùng cần. Khi brief có Outcome quan sát được (kịch bản người dùng, lệnh, artifact), chạy đúng kịch bản đó trên SHA cuối và dán output; không chạy được thì ghi Unknown, không ghi hoàn thành. O cộng thêm vào L1–L3, không thay thế. Bug fix: chỉ dùng phép thử đổi tham số (nới timeout, tăng retry, bỏ giới hạn) khi tham số đó liên hệ với giả thuyết nguyên nhân; ghi trước kết quả dự kiến nếu giả thuyết đúng và nếu sai rồi mới thử. Lỗi còn sau khi vá triệu chứng thì chưa phải nguyên nhân gốc; phép thử không phân biệt được các giả thuyết thì ghi "chưa kết luận được", không suy ra nguyên nhân. Ghi kết quả vào Verification.
 
 ## 3. Oracle độc lập
 

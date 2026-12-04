@@ -173,7 +173,7 @@ const jobs = {
 };
 if (specSource) {
   jobs.spec = () => agent(
-    `Trục SPEC (tách khỏi chất lượng; không bàn về style). Tìm spec rồi đối chiếu từng yêu cầu với diff: thiếu (MISSING), làm thừa ngoài spec (EXTRA), làm sai (WRONG). Mỗi finding trích nguyên dòng spec (specQuote) và vị trí trong diff. Không tìm được hoặc không đọc được spec thì specFound=false và findings rỗng; không tự đoán yêu cầu. ${refsHint} (spec-compliance.md).\n${specSource}\n${scope}`,
+    `Trục SPEC (tách khỏi chất lượng; không bàn về style). Tìm spec rồi đối chiếu từng yêu cầu với diff: thiếu (MISSING), làm thừa ngoài contract/outcome của spec (EXTRA; chọn path hoặc hàm khác gợi ý mà vẫn giữ contract thì không phải EXTRA hay WRONG), làm sai (WRONG). Mỗi finding trích nguyên dòng spec (specQuote) và vị trí trong diff. Không tìm được hoặc không đọc được spec thì specFound=false và findings rỗng; không tự đoán yêu cầu. ${refsHint} (spec-compliance.md).\n${specSource}\n${scope}`,
     { ...reviewerOptions, label: "Review spec", schema: specFindingsSchema, includeProvider: true },
   );
 }
