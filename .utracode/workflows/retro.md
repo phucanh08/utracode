@@ -39,10 +39,10 @@ Mục tiêu: đề xuất cải thiện **môi trường** của agent (tệp h�
 
 Mục tiêu: biết cơ chế review/verify/adversarial nào thực sự đổi kết quả, để bỏ cơ chế thừa. Chỉ đề xuất, **không tự sửa** workflow hay agent.
 
-1. Đầu vào: danh sách `runId` của N run workflow gần nhất (mặc định N = 10) do Main đưa trong handoff, kèm tên workflow nếu có. Không có công cụ liệt kê run nên không tự tìm; thiếu `runId` thì dừng báo, không đoán.
+1. Đầu vào: danh sách `runId` của N run workflow gần nhất (mặc định N = 10) do Main đưa trong handoff, kèm tên workflow và số token từ tóm tắt `run_workflow` nếu Main có. Không có công cụ liệt kê run nên không tự tìm; thiếu `runId` thì dừng báo, không đoán.
 2. Đọc từng run bằng `read_workflow_result` (theo `nextOffset` đến hết); không mở `result.json` trực tiếp. Run chưa `done` hoặc ngoài workspace thì ghi `N/A` kèm lý do, không bỏ im.
-3. Thống kê từ trường có trong kết quả, **mỗi con số trỏ về `runId`**: Accept/Reject/Defer theo trục (reviewer Spec/Chất lượng, verifier, adversarial) từ `adjudication`; số lần verifier lật kết luận (finding reviewer báo mà verifier `refuted`, hoặc `uncertain` → Defer); token nếu kết quả có, không thì `N/A`. Trục không xuất hiện trong kết quả thì `N/A`, không suy ra.
-4. Đề xuất giữ/bỏ từng cơ chế kèm bằng chứng. Cơ chế gần như không bao giờ đổi kết quả (mọi finding Accept hoặc mọi finding Reject, verifier chưa từng lật) là ứng viên bỏ; cơ chế từng lật kết luận hoặc bắt lỗi thật thì giữ.
+3. Thống kê từ trường có trong kết quả, **mỗi con số trỏ về `runId`**: Accept/Reject/Defer theo trục `quality`/`spec`/`adversarial` từ `adjudication[].axis` (workflow không có trường `axis` thì `N/A`); số lần verifier lật kết luận = số Reject do verifier `refuted`; `uncertain` đếm riêng (từ `findings[].verdict`), và Defer có lý do "Low: không qua verifier" không tính là lật; trường `verification` là chuỗi thì verifier cùng provider với reviewer, ghi caveat. Token chỉ lấy từ handoff (kết quả không chứa token), không có thì `N/A`. Không suy ra số không có trong nguồn.
+4. Đề xuất giữ/bỏ từng cơ chế kèm bằng chứng. Cơ chế gần như không bao giờ đổi kết quả (verifier chưa từng lật qua nhiều finding, hoặc một trục không có finding Accept nào) là ứng viên bỏ, khi mẫu đủ lớn; cơ chế từng lật kết luận hoặc bắt lỗi thật thì giữ.
 5. **Cảnh báo bắt buộc** trong báo cáo:
    - Mẫu nhỏ (N < 10 hoặc một trục < 5 finding): chỉ gọi là "dấu hiệu", chưa đủ để bỏ cơ chế.
    - Tối ưu nhầm metric: Reject cao có thể do reviewer quá ồn chứ không phải verifier tốt; Accept cao có thể do finding dễ; số lần lật thấp có thể do verifier cùng provider. Đừng bỏ cơ chế chỉ vì tỷ lệ; đối chiếu với lỗi lọt qua (nếu biết).
