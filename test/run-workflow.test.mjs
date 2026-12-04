@@ -254,10 +254,13 @@ test('holds at most four agent slots through archive and creates at most 50 per 
     return { first, overflow };
   `);
 
+  // Hợp đồng O5: bước agent() trả null làm kết quả object thành partial kèm tên bước.
   assert.deepEqual(result, {
     value: {
       first: Array.from({ length: 50 }, (_, i) => 'item ' + i),
       overflow: Array(5).fill(null),
+      status: 'partial',
+      failedSteps: Array.from({ length: 5 }, (_, i) => ({ step: 'overflow ' + i, reason: 'agent() trả null' })),
     },
     created: 50,
     spent: 0,
@@ -385,7 +388,10 @@ test('budget reports spent tokens and rejects another agent after exhaustion', a
   `, { maxTokens: 7 });
 
   assert.deepEqual(result, {
-    value: { before: [0, 7], first: 'finished', after: [7, 0], second: null },
+    value: {
+      before: [0, 7], first: 'finished', after: [7, 0], second: null,
+      status: 'partial', failedSteps: [{ step: 'over budget', reason: 'agent() trả null' }],
+    },
     created: 1,
     spent: 7,
   });
@@ -1251,7 +1257,11 @@ test('review-verify keeps Spec and adversarial results when the quality axis fai
   const verifier = fake.children.find(({ request }) => request.title === 'Kiểm chứng batch').request;
   assert.ok(verifier.prompt.includes('Điều kiện R1 đầy đủ'));
   const none = fakePaseo({ waitForFinish: () => ({ status: 'idle', lastMessage: '{}' }) });
-  assert.equal((await run(none, '', { workflow, args: { scope: 'x' } })).value, null);
+  // Cả ba trục lỗi: không được trả null như thể hoàn thành (O5), phải là failed kèm tên bước.
+  const allFailed = (await run(none, '', { workflow, args: { scope: 'x' } })).value;
+  assert.equal(allFailed.status, 'failed');
+  assert.match(allFailed.reason, /chưa review xong/);
+  assert.ok(allFailed.failedSteps.some(({ step }) => step.startsWith('Review diff')), JSON.stringify(allFailed.failedSteps));
 });
 
 test('review-verify scope check reads the diff between the pinned refs, not the working tree', async () => {
@@ -1693,7 +1703,12 @@ test('bundled review-verify avoids the reviewer provider: switches providers, el
       name: 'an explicit verifier provider equal to the effective reviewer provider stays an error (no spawn)',
       args: { verifier: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' } },
       launches: ['claude/claude-opus-5-5'],
-      value: qualityOnlyResult([uncertain], acceptF1('High chưa kiểm chứng được: nghiêng về phía sửa.')),
+      value: {
+        ...qualityOnlyResult([uncertain], acceptF1('High chưa kiểm chứng được: nghiêng về phía sửa.')),
+        // Verifier bị từ chối nên bước null được ghi lại: kết quả là partial, không phải thành công (O5).
+        status: 'partial',
+        failedSteps: [{ step: 'Kiểm chứng batch (giai đoạn Kiểm chứng finding)', reason: 'agent() trả null' }],
+      },
       error: true,
     },
   ]) {
@@ -1915,7 +1930,8 @@ test('chained resume preserves duplicate occurrences and fallback token savings,
     first: 'duplicate 1', second: 'duplicate 2',
     fallback: { provider: 'codex', model: 'gpt-6.2-sol', value: 'fallback result' }, recovered: null, spent: 23,
   };
-  assert.deepEqual(original.value, expected);
+  // Lần chạy đầu có bước null nên bị đánh dấu partial kèm tên bước (O5).
+  assert.deepEqual(original.value, { ...expected, status: 'partial', failedSteps: [{ step: 'retry null', reason: 'agent() trả null' }] });
   const originalSteps = await readSteps(original.id);
   assert.equal(originalSteps.length, 3);
   assert.notEqual(originalSteps[0].key, originalSteps[1].key);
@@ -1939,7 +1955,11 @@ test('chained resume preserves duplicate occurrences and fallback token savings,
     .replace('return { first', `const miss = await agent("budget miss", ${workflowSelection});
     return { miss, first`));
   const chained = await completed(await start({ resumeFromRunId: resumed.id, budget: { maxTokens: 0 } }));
-  assert.deepEqual(chained.value, { ...resumed.value, spent: 0, miss: null });
+  // Bước 'budget miss' chủ ý bị từ chối (hết ngân sách) nên kết quả là partial kèm tên bước (O5).
+  assert.deepEqual(chained.value, {
+    ...resumed.value, spent: 0, miss: null,
+    status: 'partial', failedSteps: [{ step: 'budget miss', reason: 'agent() trả null' }],
+  });
   assert.match(chained.text, /4 bước dùng cache, tiết kiệm 23 token/);
   assert.deepEqual(await readSteps(chained.id), resumedSteps);
   assert.equal(fake.children.length, originalLaunches + 1);
@@ -3744,4 +3764,55 @@ test('delegation guidance appears exactly once per worker prompt and tier 3 neve
   assert.equal(occurrences(`${system[0]}\n\n${tier3.appended}`, marker), 0);
   assert.ok(!/được tạo Worker|có thể dùng công cụ create_worker/.test(`${system[0]}\n\n${tier3.appended}`));
   assert.match(tier3.appended, /không tạo agent con/);
+});
+
+// --- O5: bước agent()/parallel/pipeline lỗi không được tổng hợp như thành công ---
+const planCheck = { ok: true, planPath: 'plans/p/plan.md', files: ['plans/p/plan.md'], phaseCount: 1, totalLines: 40, title: 'Plan thử', reason: '' };
+
+test('plan-redteam: every reviewer null -> status failed with step names; one reviewer null -> partial, never done', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:plan-redteam' });
+  const respond = (reviewers) => fakePaseo({
+    waitForFinish({ title }) {
+      if (title === 'Kiểm tra plan') return { status: 'idle', lastMessage: JSON.stringify(planCheck) };
+      return { status: 'idle', lastMessage: JSON.stringify(reviewers[title] ?? { nope: true }) };
+    },
+  });
+
+  const none = (await run(respond({}), '', { workflow, args: { plan: 'plans/p' } })).value;
+  assert.equal(none.status, 'failed');
+  assert.deepEqual(none.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, '')),
+    ['Red-team Security Adversary', 'Red-team Assumption Destroyer']);
+
+  const some = (await run(respond({ 'Red-team Security Adversary': { findings: [] } }), '', { workflow, args: { plan: 'plans/p' } })).value;
+  assert.equal(some.status, 'partial', JSON.stringify(some).slice(0, 400));
+  assert.deepEqual(some.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, '')), ['Red-team Assumption Destroyer']);
+
+  const clean = (await run(respond({
+    'Red-team Security Adversary': { findings: [] }, 'Red-team Assumption Destroyer': { findings: [] },
+  }), '', { workflow, args: { plan: 'plans/p' } })).value;
+  assert.equal(clean.status, 'done');
+  assert.equal(clean.failedSteps, undefined);
+});
+
+test('runner records failed parallel/pipeline steps, keeps explicit non-success statuses and non-object results', async () => {
+  const fake = fakePaseo();
+  const thrown = (await run(fake, `
+    const out = await parallel([() => { throw new Error("boom"); }, async () => 1]);
+    const piped = await pipeline([1, 2], async (n) => { if (n === 2) throw new Error("stage"); return n; });
+    return { status: "done", out, piped };
+  `)).value;
+  assert.equal(thrown.status, 'partial');
+  assert.deepEqual(thrown.failedSteps.map(({ step, reason }) => [step, reason]), [['parallel[0]', 'boom'], ['pipeline[1]', 'stage']]);
+  assert.deepEqual(thrown.out, [null, 1]);
+
+  const kept = (await run(fakePaseo(), `
+    await parallel([() => { throw new Error("x"); }]);
+    return { status: "needs_decision", questions: [] };
+  `)).value;
+  assert.equal(kept.status, 'needs_decision');
+  assert.equal(kept.failedSteps.length, 1);
+
+  assert.equal((await run(fakePaseo(), `await parallel([() => { throw new Error("x"); }]); return "text";`)).value, 'text');
+  const ok = (await run(fakePaseo(), `return { status: "done", out: await parallel([async () => 1]) };`)).value;
+  assert.deepEqual(ok, { status: 'done', out: [1] });
 });

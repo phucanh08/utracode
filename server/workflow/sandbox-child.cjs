@@ -41,12 +41,23 @@ function installApi() {
   let warned = false;
   let logCount = 0;
   const pending = new Map();
+  // Bước lỗi (agent() trả null, thunk/stage của parallel/pipeline ném lỗi). Runner ghi vào kết quả run
+  // để script không thể báo thành công khi có bước lỗi mà không để lại dấu vết.
+  const failedSteps = [];
+  let currentPhase = "";
+  const recordFailure = (step, reason) => {
+    if (failedSteps.length < 50) failedSteps.push({ step: String(step).slice(0, 120), reason: String(reason).slice(0, 200) });
+  };
+  const stepName = (prompt, opts) => {
+    const o = opts && typeof opts === "object" ? opts : {};
+    return o.label || o.phase || (typeof prompt === "string" ? prompt.replace(/\s+/g, " ").slice(0, 60) : "") || o.agentType || "agent";
+  };
   const note = (op, value, limit) => {
     if (logCount++ < 64) safeSend({ op, text: String(value).slice(0, limit) });
   };
   const log = (msg) => note("log", msg, 500);
-  const phase = (title) => note("phase", title, 120);
-  const agent = async (prompt, opts = {}) => {
+  const phase = (title) => { currentPhase = String(title).slice(0, 120); note("phase", title, 120); };
+  const callAgent = async (prompt, opts = {}) => {
     if (pending.size >= 50) {
       if (!warned) log("Đã đạt giới hạn 50 yêu cầu agent đang chờ.");
       warned = true;
@@ -64,10 +75,19 @@ function installApi() {
       return null;
     }
   };
-  const parallel = (thunks) => Promise.all(thunks.map(async (thunk) => {
+  const agent = async (prompt, opts = {}) => {
+    const value = await callAgent(prompt, opts);
+    if (value === null || value === undefined) {
+      recordFailure(stepName(prompt, opts) + (currentPhase ? ` (giai đoạn ${currentPhase})` : ""), "agent() trả null");
+    }
+    return value;
+  };
+  const errorText = (error) => String(error?.message ?? error);
+  const parallel = (thunks) => Promise.all(thunks.map(async (thunk, index) => {
     try {
       return await thunk();
-    } catch {
+    } catch (error) {
+      recordFailure(`parallel[${index}]` + (currentPhase ? ` (giai đoạn ${currentPhase})` : ""), errorText(error));
       return null;
     }
   }));
@@ -76,7 +96,8 @@ function installApi() {
       let previous = item;
       for (const stage of stages) previous = await stage(previous, item, index);
       return previous;
-    } catch {
+    } catch (error) {
+      recordFailure(`pipeline[${index}]` + (currentPhase ? ` (giai đoạn ${currentPhase})` : ""), errorText(error));
       return null;
     }
   }));
@@ -94,9 +115,23 @@ function installApi() {
   Object.defineProperty(OriginalDate.prototype, "constructor", { value: DeterministicDate });
   Object.defineProperty(Math, "random", { value: nondeterministic });
 
+  // Có bước lỗi thì kết quả không được coi là thành công: thêm failedSteps và hạ status.
+  // Chỉ đổi status khi script báo thành công ("done") hoặc không khai status; mọi status khác
+  // (failed, partial, needs_decision, no_review, kết quả riêng của script...) giữ nguyên.
+  const withFailedSteps = (returned) => {
+    if (!failedSteps.length) return returned;
+    // Kết quả không phải object (null, chuỗi, mảng) giữ nguyên để không đổi hợp đồng của script tự viết;
+    // runner vẫn báo các bước lỗi qua tin hoàn thành (op "failed_steps").
+    const isObject = returned !== null && typeof returned === "object" && !Array.isArray(returned);
+    if (!isObject) return returned;
+    return { ...returned, status: returned.status === undefined || returned.status === "done" ? "partial" : returned.status, failedSteps };
+  };
+
   const complete = async (run) => {
     try {
-      const value = (await run()) ?? null;
+      const returned = (await run()) ?? null;
+      const value = withFailedSteps(returned);
+      if (failedSteps.length) safeSend({ op: "failed_steps", steps: failedSteps });
       const json = stringify(value) ?? "null";
       let count = 0;
       for (let offset = 0; offset < json.length;) {
