@@ -21,9 +21,9 @@ Việc nên làm sau khi cài: gọi `run_workflow` hoặc `create_worker` với
 |---|---|
 | `paseo-plugin.json` | Manifest plugin (id, tên, phiên bản Paseo yêu cầu) |
 | `index.server.ts`, `server/` | Phía server: công cụ, hook, Worker, runner workflow, lưu run |
-| `index.client.tsx`, `client/` | Phía client: màn Settings cho Workflows và Agents; slash command `/docs-init`, `/docs-update` ([architecture.md](docs/architecture.md#slash-command-docs)) |
+| `index.client.tsx`, `client/` | Phía client: màn Settings cho Workflows và Agents; slash command đi kèm ([architecture.md](docs/architecture.md#slash-command)) |
 | `shared/` | Kiểu và hàm dùng chung cho client và server |
-| `.utracode/agents/`, `.utracode/workflows/` | **Nguồn** của agent và workflow đi kèm |
+| `.utracode/agents/`, `.utracode/workflows/`, `.utracode/commands/` | **Nguồn** của agent, workflow và slash command đi kèm |
 | `scripts/sync-agents.mjs` | Sinh các tệp `*.generated.ts` từ `.utracode/` |
 | `test/` | Test (`node --test`) |
 | `docs/` | Tài liệu bền vững: kiến trúc, workflow, thuật ngữ, ADR |

@@ -51,13 +51,15 @@ Agent có thể kèm thư mục `references/` (thư mục con tới 3 cấp, t�
 | `pr-writer` | `pr-template.md` |
 | `workflow-maker` | `workflow-template.md` |
 
-## Slash command docs
+## Slash command
 
-Composer có hai lệnh `/docs-init [ghi chú]` và `/docs-update [phạm vi hoặc ghi chú]` (`index.client.tsx`; định nghĩa, prompt và logic chọn nhánh ở `shared/docs-commands.ts`). Văn bản lệnh không tới agent (Paseo `addSlashCommand`); `onSubmit` dựng prompt tiếng Việt yêu cầu giao Worker chạy `update-documentation` mode `init`/`update`. Phía server không tạo Worker, nên brief, review và báo cáo đi theo quy trình thường. Lỗi `send`/`create` làm Paseo hiện toast. Args rỗng: `update` khớp docs với thay đổi gần đây so với nhánh đích, `init` quét cả repo.
+Slash command đi kèm định nghĩa bằng tệp `.utracode/commands/<name>.md` (cách viết: [CONTRIBUTING.md](../CONTRIBUTING.md#thêm-slash-command)); `scripts/sync-agents.mjs` kiểm tra (`scripts/command-file.mjs`) và sinh `shared/commands.generated.ts`, `index.client.tsx` đăng ký mọi lệnh trong đó. Chỉ có lớp đi kèm: chưa đọc lệnh từ repo đích hay host, và Settings chưa có tab Commands. Hiện có `/docs-init [ghi chú]` và `/docs-update [phạm vi hoặc ghi chú]`, giao Worker chạy `update-documentation` mode `init`/`update`; args rỗng thì `argumentDefault` thay cho `$ARGUMENTS` (`update` khớp docs với thay đổi gần đây so với nhánh đích, `init` quét cả repo).
 
-- **Đăng ký `context: "workspace"` một lần.** Paseo ẩn lệnh `agent` trong draft, còn lệnh `workspace` hiện ở cả draft lẫn chat có agent (nguồn Paseo: `plugins/client-slash-commands/index.ts`, bản 0.19.x).
+Văn bản lệnh không tới agent (Paseo `addSlashCommand`); `onSubmit` render prompt (`renderCommandPrompt`, `shared/commands.ts`) rồi gửi hoặc tạo agent (`runSlashCommand`). Phía server không tạo Worker, nên brief, review và báo cáo đi theo quy trình thường. Lỗi `send`/`create` làm Paseo hiện toast.
+
+- **Đăng ký `context: "workspace"` một lần mỗi lệnh.** Paseo ẩn lệnh `agent` trong draft, còn lệnh `workspace` hiện ở cả draft lẫn chat có agent (nguồn Paseo: `plugins/client-slash-commands/index.ts`, bản 0.19.x).
 - **Chat có agent** (tab `paseo/agent` đang focus trong `workspaceLayout.get()`): gửi prompt cho chính agent đó (Main). `PluginComposer` không có agent id nên phải đọc từ layout.
-- **Chat mới (draft)**: tạo agent mới trong workspace hiện tại (`provider` `claude/claude-opus-5-5`, `thinkingOptionId` `high` nếu model có; `claude` bị tắt trong Settings thì `codex/gpt-6.2-astra`; title "Docs init"/"Docs update") với prompt đó, rồi mở tab. Agent mới không có metadata Worker nên hook `agent.open.before` (`index.server.ts:630-647`) gán vai trò Main.
+- **Chat mới (draft)**: tạo agent mới trong workspace hiện tại (`provider` `claude/claude-opus-5-5`, `thinkingOptionId` `high` nếu model có; `claude` bị tắt trong Settings thì `codex/gpt-6.2-astra`; title lấy từ `title` của lệnh, mặc định `/<name>`) với prompt đó, rồi mở tab. Agent mới không có metadata Worker nên hook `agent.open.before` (`index.server.ts:630-647`) gán vai trò Main.
 - **Giới hạn**: lệnh không chạy khi composer có đính kèm; cần Paseo ≥ 0.19.0 (`workspaceLayout`).
 
 ## Tạo Worker
