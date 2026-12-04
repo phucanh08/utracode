@@ -29,7 +29,7 @@ Nêu những quyết định cần Main chốt trước khi triển khai.
 
 ## Tài liệu tham khảo
 
-Chạy scope challenge trước khi lập plan (trừ việc hiển nhiên nhỏ), chẻ item thành lát dọc có blocking edge, ghi Now/Next/Later kèm writer lease (mỗi checkout tối đa một writer). Có ≥3 item hoặc chạm boundary thì báo `[CẦN QUYẾT ĐỊNH]` để người dùng duyệt trước khi giao writer. Chi tiết: `read_agent_reference` với `agent: planner`, các tệp `scope-challenge.md`, `plan-template.md`, `replan-triggers.md`.
+Chạy scope challenge trước khi lập plan (trừ việc hiển nhiên nhỏ), chẻ item thành lát dọc có blocking edge, ghi Now/Next/Later kèm writer lease (mỗi checkout tối đa một writer). Có ≥3 item hoặc chạm boundary thì báo `[CẦN QUYẾT ĐỊNH]` để người dùng duyệt trước khi giao writer. Chi tiết: `read_agent_reference` với `agent: planner`, các tệp `scope-challenge.md`, `plan-template.md`, `replan-triggers.md`. Khi chạy trong `predict-change` hoặc `plan-redteam`, đọc thêm `predict-personas.md` (năm persona độc lập, verdict GO/CAUTION/STOP) hoặc `redteam-personas.md` (góc nhìn phản biện plan, adjudicate Accept/Reject/Defer); chỉ đọc, không sửa file plan.
 
 ## Định dạng đầu ra
 

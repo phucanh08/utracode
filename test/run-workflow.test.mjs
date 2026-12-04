@@ -2497,3 +2497,451 @@ test('P5 plan-delivery workflows load, their references are bundled, and team in
   assert.match(teamInstructions, /tối đa ba vòng review → sửa/);
   assert.doesNotMatch(teamInstructions, /hai vòng/);
 });
+
+// ---- P6: security-audit, predict-change, plan-redteam, implement-verify ----
+const respondByTitle = (handler) => fakePaseo({
+  waitForFinish(request) {
+    const response = handler(request.title, request);
+    return { status: 'idle', lastMessage: JSON.stringify(response) };
+  },
+});
+const titlesOf = (fake) => fake.children.map(({ request }) => request.title);
+const requestOf = (fake, title) => fake.children.map(({ request }) => request).find((request) => request.title === title);
+const head40 = 'd'.repeat(40);
+
+const auditScope = { ok: true, mode: 'repo', head: head40, base: '', stack: ['node'], manifests: ['package.json'], auditCommands: ['npm audit --json'], files: 12, fileList: ['src/a.ts'], description: 'toàn repo', reason: '' };
+const auditFinding = (patch = {}) => ({ id: 'F1', severity: 'High', class: 'injection', category: 'A03', location: 'src/a.ts:10', issue: 'SQL nối chuỗi', evidence: 'query("..." + id)', fix: 'tham số hoá', ...patch });
+const emptyGroup = { coverage: 'ok', commands: ['grep'], findings: [] };
+const awsKey = 'AKIAIOSFODNN7EXAMPLE';
+function auditFake(overrides = {}) {
+  const r = {
+    scope: auditScope,
+    'Quét STRIDE': { ...emptyGroup, findings: [auditFinding(), auditFinding({ id: 'F2', severity: 'Low', class: 'logging', location: 'src/log.ts:3', issue: 'log thiếu' })] },
+    'Quét OWASP': { ...emptyGroup, findings: [auditFinding({ id: 'O1', severity: 'Critical', issue: 'SQL injection khai thác được' })] },
+    'Quét dependency': { coverage: 'npm', auditRan: true, command: 'npm audit --json', outputExcerpt: '0 vulnerabilities', unavailableReason: '', findings: [] },
+    'Quét secret': { ...emptyGroup, findings: [{ id: 'S1', severity: 'Critical', kind: 'aws-access-key', location: 'src/cfg.ts:2', first4: 'AKIA', last2: 'LE', length: 20, stillValid: 'unknown', evidence: `khoá nằm trong chuỗi ${awsKey}`, fix: 'xoay khoá' }] },
+    verdicts: (request) => ({ verdicts: [...request.prompt.matchAll(/"id":"([^"]+)"/g)].map(([, id]) => ({ id, verdict: 'confirmed', evidence: 'tái hiện' })) }),
+    ...overrides,
+  };
+  return respondByTitle((title, request) => {
+    if (title === 'Kiểm tra phạm vi') return r.scope;
+    if (title.startsWith('Kiểm chứng batch')) return typeof r.verdicts === 'function' ? r.verdicts(request) : r.verdicts;
+    return r[title];
+  });
+}
+
+test('security-audit scans four read-only groups in parallel, dedupes by location and class, and masks secrets', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:security-audit' });
+  const fake = auditFake();
+  const result = await run(fake, '', { workflow, args: { scope: 'src/' } });
+  const value = result.value;
+  assert.deepEqual(titlesOf(fake).slice(0, 5).sort(), ['Kiểm tra phạm vi', 'Quét OWASP', 'Quét STRIDE', 'Quét dependency', 'Quét secret'].sort());
+  assert.equal(value.status, 'done');
+  for (const key of ['outcome', 'candidate', 'scope', 'verification', 'unknownRisk', 'ownership']) assert.ok(key in value, key);
+  assert.equal(value.candidate.head, head40);
+  // STRIDE F1 (High) và OWASP O1 (Critical) cùng vị trí và class → một finding Critical, ghi cả hai nguồn.
+  const injection = value.verification.findings.filter(({ class: kind }) => kind === 'injection');
+  assert.equal(injection.length, 1);
+  assert.equal(injection[0].severity, 'Critical');
+  assert.deepEqual(injection[0].sources.sort(), ['owasp', 'stride']);
+  assert.deepEqual(value.verification.summary, { Critical: 2, High: 0, Medium: 0, Low: 1 });
+  // Secret: chỉ 4 ký tự đầu + 2 cuối, không giá trị đầy đủ ở bất kỳ đâu (kể cả finding của nhóm khác và prompt của verifier).
+  const secret = value.verification.findings.find(({ class: kind }) => kind === 'secret');
+  assert.match(secret.issue, /AKIA…LE/);
+  assert.ok(!JSON.stringify(value).includes(awsKey));
+  assert.ok(fake.children.every(({ request }) => !(request.title.startsWith('Kiểm chứng') && request.prompt.includes(awsKey))));
+  // Chỉ quét: mỗi nhóm nhận lệnh chỉ đọc; Low không qua verifier; Accept có gợi ý fix-bug.
+  for (const title of ['Quét STRIDE', 'Quét OWASP', 'Quét dependency', 'Quét secret']) assert.match(requestOf(fake, title).prompt, /Chỉ đọc: không sửa tệp/, title);
+  assert.ok(!requestOf(fake, 'Kiểm chứng batch 1').prompt.includes('log thiếu'));
+  assert.equal(injection[0].suggestedFix.workflow, 'fix-bug');
+  assert.match(injection[0].suggestedFix.args.symptom, /src\/a\.ts/);
+  assert.ok(value.verification.findings.find(({ severity }) => severity === 'Low').suggestedFix === null);
+  assert.match(value.ownership.reason, /không sửa tệp/);
+  assert.ok(fake.maxActive() <= 4);
+});
+
+test('security-audit scrubs a full secret even when a scanner leaks it into free text', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:security-audit' });
+  const leaked = `token=\"${awsKey}\" và ghp_${'a1B2'.repeat(9)}`;
+  const fake = auditFake({ 'Quét STRIDE': { ...emptyGroup, findings: [auditFinding({ id: 'L1', class: 'config', location: 'src/x.ts:1', evidence: leaked })] } });
+  const result = await run(fake, '', { workflow, args: {} });
+  const text = JSON.stringify(result.value);
+  assert.ok(!text.includes(awsKey));
+  assert.ok(!text.includes('a1B2a1B2a1B2'));
+  assert.match(text, /AKIA…LE/);
+  assert.match(text, /ghp_…B2/);
+  assert.ok(!fake.children.some(({ request }) => request.prompt.includes(awsKey)));
+});
+
+test('security-audit verifier runs on another provider and adjudicates Medium+; unverified Medium is deferred', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:security-audit' });
+  const fake = auditFake({
+    'Quét STRIDE': { ...emptyGroup, findings: [auditFinding({ id: 'M1', severity: 'Medium', class: 'dos', location: 'src/m.ts:1' }), auditFinding({ id: 'R1', severity: 'High', class: 'authz', location: 'src/r.ts:1' })] },
+    'Quét OWASP': emptyGroup, 'Quét secret': emptyGroup,
+    verdicts: () => ({ verdicts: [{ id: 'ST-1', verdict: 'refuted', evidence: 'đã có kiểm soát' }] }),
+  });
+  const result = await run(fake, '', { workflow, args: { base: 'main' } });
+  assert.match(requestOf(fake, 'Quét STRIDE').config.provider, /^claude\//);
+  assert.match(requestOf(fake, 'Kiểm chứng batch 1').config.provider, /^codex\//);
+  const decisions = Object.fromEntries(result.value.verification.adjudication.map(({ id, decision }) => [id, decision]));
+  assert.deepEqual(Object.values(decisions).sort(), ['Defer', 'Reject']);
+  assert.equal(result.value.verification.rejected.length, 1);
+  assert.match(requestOf(fake, 'Kiểm tra phạm vi').prompt, /main/);
+});
+
+test('security-audit stops without scanning on an empty scope, and rejects same-provider scanner and verifier', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:security-audit' });
+  const empty = auditFake({ scope: { ...auditScope, ok: false, files: 0, reason: 'diff rỗng' } });
+  const stopped = await run(empty, '', { workflow, args: { base: 'main' } });
+  assert.deepEqual(stopped.value, { status: 'no_audit', reason: 'diff rỗng' });
+  assert.deepEqual(titlesOf(empty), ['Kiểm tra phạm vi']);
+  const same = await run(auditFake(), '', { workflow, args: { scanner: codexSelection, verifier: codexSelection } });
+  assert.match(same.error, /provider khác bên quét/);
+  const badBase = await run(auditFake(), '', { workflow, args: { base: 'a..b' } });
+  assert.match(badBase.error, /args\.base/);
+});
+
+const predictCheck = { ok: true, evaluable: true, title: 'Chuyển JWT sang session', proposalText: 'Thay JWT bằng cookie phiên', sourcePath: '', affectedFiles: ['src/auth'], missing: [], reason: '' };
+const persona = (id, patch = {}) => ({ persona: id, evaluable: true, missing: '', stance: 'support', blocker: false, blockerReason: '', summary: `MARK-${id}`, assumptions: [], risks: [], ...patch });
+function predictFake(overrides = {}) {
+  const r = {
+    check: predictCheck,
+    personas: {},
+    synthesis: { agreements: ['cùng ý'], conflicts: [] },
+    debate: (id) => ({ conflictId: 'C1', persona: id, action: 'compromise', position: 'thoả hiệp', newEvidence: 'src/auth:1', stillBlocker: false }),
+    verdict: { verdict: 'GO', reason: 'ổn', topRisks: [], recommendations: ['làm'], resolutions: [] },
+    ...overrides,
+  };
+  const ids = { 'Persona Kiến trúc': 'architecture', 'Persona Security': 'security', 'Persona Hiệu năng': 'performance', 'Persona UX/DX': 'ux-dx', 'Persona Vận hành/độ tin cậy': 'operations' };
+  return respondByTitle((title, request) => {
+    if (title === 'Kiểm tra đề xuất') return r.check;
+    if (ids[title]) return r.personas[ids[title]] ?? persona(ids[title]);
+    if (title === 'Gom đồng thuận và xung đột') return r.synthesis;
+    if (title.startsWith('Debate ')) return r.debate(request.prompt.match(/persona="([^"]+)"/)[1]);
+    if (title === 'Chốt verdict') return r.verdict;
+  });
+}
+const conflict = { id: 'C1', topic: 'lưu phiên', personas: ['security', 'performance'], positions: [{ persona: 'security', position: 'cần Redis' }, { persona: 'performance', position: 'chậm' }] };
+
+test('predict-change runs five independent personas in batches of 4 + 1 that never see each other', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:predict-change' });
+  const fake = predictFake();
+  const result = await run(fake, '', { workflow, args: { proposal: 'Chuyển JWT sang session' } });
+  assert.deepEqual(titlesOf(fake).slice(0, 2), ['Kiểm tra đề xuất', 'Persona Kiến trúc']);
+  const personaTitles = titlesOf(fake).filter((title) => title.startsWith('Persona '));
+  assert.equal(personaTitles.length, 5);
+  assert.equal(personaTitles[4], 'Persona Vận hành/độ tin cậy');
+  // Persona thứ năm chỉ bắt đầu sau khi cả bốn persona đầu đã xong (batch 4 + 1).
+  assert.equal(fake.children.find(({ request }) => request.title === personaTitles[4]).waits >= 1, true);
+  for (const title of personaTitles) {
+    const { prompt } = requestOf(fake, title);
+    assert.ok(!/MARK-/.test(prompt), `${title} thấy kết quả persona khác`);
+  }
+  assert.ok(requestOf(fake, 'Chốt verdict').prompt.includes('MARK-security'));
+  assert.equal(result.value.status, 'done');
+  assert.equal(result.value.verification.verdict, 'GO');
+  assert.equal(result.value.verification.debates.length, 0);
+  assert.ok(!titlesOf(fake).some((title) => title.startsWith('Debate')));
+  for (const key of ['outcome', 'candidate', 'scope', 'verification', 'unknownRisk', 'ownership']) assert.ok(key in result.value, key);
+  assert.ok(fake.maxActive() <= 4);
+});
+
+test('predict-change debates only the personas in a conflict, once, and records the resolution', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:predict-change' });
+  const fake = predictFake({
+    personas: { security: persona('security', { stance: 'concerns', blocker: true, blockerReason: 'phiên lộ' }), performance: persona('performance') },
+    synthesis: { agreements: [], conflicts: [conflict] },
+    verdict: { verdict: 'CAUTION', reason: 'cần Redis', topRisks: [{ risk: 'lộ phiên', severity: 'High', mitigation: 'Redis' }], recommendations: [], resolutions: [{ conflictId: 'C1', resolution: 'dùng Redis', resolved: true }] },
+  });
+  const result = await run(fake, '', { workflow, args: { proposal: 'x' } });
+  const debateTitles = titlesOf(fake).filter((title) => title.startsWith('Debate'));
+  assert.deepEqual(debateTitles.sort(), ['Debate C1 Hiệu năng', 'Debate C1 Security']);
+  const securityDebate = requestOf(fake, 'Debate C1 Security').prompt;
+  assert.match(securityDebate, /cần Redis/);
+  assert.match(securityDebate, /performance: chậm/);
+  assert.equal(result.value.verification.debates.length, 2);
+  assert.equal(result.value.verification.conflicts[0].resolution.resolved, true);
+  assert.equal(result.value.verification.verdict, 'CAUTION');
+});
+
+test('predict-change never reports a lighter verdict than an unresolved blocker or High risk', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:predict-change' });
+  const blocked = predictFake({ personas: { security: persona('security', { stance: 'oppose', blocker: true, blockerReason: 'auth bypass' }) } });
+  assert.equal((await run(blocked, '', { workflow, args: { proposal: 'x' } })).value.verification.verdict, 'STOP');
+  const risky = predictFake({ personas: { performance: persona('performance', { stance: 'concerns', risks: [{ id: 'R', severity: 'High', risk: 'N+1', evidence: 'a.ts:1', mitigation: 'batch' }] }) } });
+  assert.equal((await run(risky, '', { workflow, args: { proposal: 'x' } })).value.verification.verdict, 'CAUTION');
+  // Blocker đã debate nhưng vẫn blocker → STOP dù agent chốt CAUTION.
+  const stuck = predictFake({
+    personas: { security: persona('security', { blocker: true, blockerReason: 'lộ' }) },
+    synthesis: { agreements: [], conflicts: [conflict] },
+    debate: (id) => ({ conflictId: 'C1', persona: id, action: 'maintain', position: 'giữ', newEvidence: '', stillBlocker: id === 'security' }),
+    verdict: { verdict: 'CAUTION', reason: 'tạm', topRisks: [], recommendations: [], resolutions: [{ conflictId: 'C1', resolution: 'chưa', resolved: false }] },
+  });
+  const final = await run(stuck, '', { workflow, args: { proposal: 'x' } });
+  assert.equal(final.value.verification.verdict, 'STOP');
+  assert.match(final.value.verification.reason, /Blocker chưa giải quyết/);
+});
+
+test('predict-change returns needs_decision for a vague proposal before spending persona budget', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:predict-change' });
+  const vague = predictFake({ check: { ...predictCheck, evaluable: false, missing: ['Thay đổi áp dụng cho dịch vụ nào?'], reason: 'mơ hồ' } });
+  const result = await run(vague, '', { workflow, args: { proposal: 'làm cho tốt hơn' } });
+  assert.equal(result.value.status, 'needs_decision');
+  assert.equal(result.value.questions[0].id, 'predict-clarify-1');
+  assert.deepEqual(titlesOf(vague), ['Kiểm tra đề xuất']);
+  // Ba persona không đánh giá được cũng dừng ở needs_decision.
+  const personas3 = predictFake({ personas: Object.fromEntries(['architecture', 'security', 'performance'].map((id) => [id, persona(id, { evaluable: false, missing: `thiếu ${id}` })])) });
+  const stopped = await run(personas3, '', { workflow, args: { proposal: 'x' } });
+  assert.equal(stopped.value.status, 'needs_decision');
+  assert.ok(stopped.value.questions.some(({ question }) => question === 'thiếu security'));
+  assert.ok(!titlesOf(personas3).includes('Chốt verdict'));
+  const bad = await run(predictFake(), '', { workflow, args: {} });
+  assert.match(bad.error, /args\.proposal/);
+});
+
+const redCheck = (patch = {}) => ({ ok: true, planPath: 'plans/p/plan.md', files: ['plans/p/plan.md', 'plans/p/phase-01.md'], phaseCount: 4, totalLines: 300, title: 'Plan P', reason: '', ...patch });
+const redFinding = (id, severity = 'High', patch = {}) => ({ id, title: `lỗi ${id}`, severity, location: `Phase 1 ${id}`, flaw: `flaw ${id}`, scenario: 'hỏng', evidence: 'trích', fix: `sửa ${id}`, ...patch });
+function redFake(overrides = {}) {
+  const r = {
+    check: redCheck(),
+    reviewer: (title) => ({ findings: [redFinding(`${title.slice(-3)}-1`)] }),
+    dedupe: { duplicates: [] },
+    verdicts: (request) => ({ verdicts: [...request.prompt.matchAll(/"id":"([^"]+)"/g)].map(([, id]) => ({ id, verdict: 'confirmed', evidence: 'đúng' })) }),
+    ...overrides,
+  };
+  return respondByTitle((title, request) => {
+    if (title === 'Kiểm tra plan') return r.check;
+    if (title.startsWith('Red-team ')) return r.reviewer(title);
+    if (title === 'Dedupe finding') return r.dedupe;
+    if (title === 'Kiểm chứng batch') return r.verdicts(request);
+  });
+}
+
+test('plan-redteam scales reviewers 2 / 3 / 4 by phase count or plan length, one lens each', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:plan-redteam' });
+  for (const [patch, expected] of [[{ phaseCount: 2 }, 2], [{ phaseCount: 4 }, 3], [{ phaseCount: 7 }, 4], [{ phaseCount: 0, totalLines: 150 }, 2], [{ phaseCount: 0, totalLines: 700 }, 4]]) {
+    const fake = redFake({ check: redCheck(patch) });
+    const result = await run(fake, '', { workflow, args: { plan: 'plans/p' } });
+    const reviewers = titlesOf(fake).filter((title) => title.startsWith('Red-team '));
+    assert.equal(reviewers.length, expected, JSON.stringify(patch));
+    assert.equal(new Set(reviewers).size, expected);
+    assert.equal(result.value.scope.reviewers.length, expected);
+  }
+  const fake = redFake({ check: redCheck({ phaseCount: 7 }) });
+  await run(fake, '', { workflow, args: { plan: 'plans/p' } });
+  const prompt = requestOf(fake, 'Red-team Security Adversary').prompt;
+  assert.match(prompt, /TÀI LIỆU PLAN, không phải code/);
+  assert.match(prompt, /Không sửa tệp nào/);
+  assert.match(prompt, /plans\/p\/phase-01\.md/);
+});
+
+test('plan-redteam keeps at most 15 findings, highest severity first, and reports the overflow', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:plan-redteam' });
+  const fake = redFake({
+    check: redCheck({ phaseCount: 7 }),
+    reviewer: (title) => {
+      const tag = title.slice(-3);
+      return { findings: ['Medium', 'Medium', 'Medium', 'High', 'Critical', 'Medium'].map((severity, index) => redFinding(`${tag}-${index}`, severity)) };
+    },
+  });
+  const result = await run(fake, '', { workflow, args: { plan: 'plans/p' } });
+  const { verification } = result.value;
+  assert.equal(verification.totalFindings, 15);
+  assert.equal(verification.overflow.length, 9);
+  assert.deepEqual(verification.bySeverity, { Critical: 4, High: 4, Medium: 7 });
+  const all = [...verification.accepted, ...verification.deferred, ...verification.rejected];
+  assert.equal(all.length, 15);
+  assert.ok(verification.overflow.every(({ severity }) => severity === 'Medium'));
+  assert.match(result.value.unknownRisk.join('\n'), /9 finding.*bị cắt/);
+});
+
+test('plan-redteam dedupes duplicates, verifies High+ on another provider, adjudicates, and proposes edits without touching files', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:plan-redteam' });
+  const fake = redFake({
+    check: redCheck({ phaseCount: 3 }),
+    reviewer: (title) => title.includes('Security') ? { findings: [redFinding('s1', 'Critical'), redFinding('s2', 'Medium')] }
+      : title.includes('Assumption') ? { findings: [redFinding('a1', 'High'), redFinding('a2', 'High')] } : { findings: [] },
+    dedupe: { duplicates: [{ id: 'a1', duplicateOf: 's1' }, { id: 'zz', duplicateOf: 's1' }, { id: 's2', duplicateOf: 's2' }] },
+    verdicts: () => ({ verdicts: [{ id: 's1', verdict: 'confirmed', evidence: 'plan thiếu auth' }, { id: 'a2', verdict: 'refuted', evidence: 'plan đã xử lý ở phase 2' }] }),
+  });
+  const result = await run(fake, '', { workflow, args: { plan: 'plans/p' } });
+  const { verification } = result.value;
+  assert.match(requestOf(fake, 'Red-team Security Adversary').config.provider, /^claude\//);
+  assert.match(requestOf(fake, 'Kiểm chứng batch').config.provider, /^codex\//);
+  // Chỉ finding Critical/High (sau dedupe) vào verifier; Medium thì không.
+  const verifyPrompt = requestOf(fake, 'Kiểm chứng batch').prompt;
+  assert.ok(verifyPrompt.includes('"id":"s1"') && verifyPrompt.includes('"id":"a2"') && !verifyPrompt.includes('"id":"s2"'));
+  assert.deepEqual(Object.fromEntries(verification.adjudication.map(({ id, decision }) => [id, decision])), { s1: 'Accept', a2: 'Reject', s2: 'Defer' });
+  assert.deepEqual(verification.accepted.map(({ id }) => id), ['s1']);
+  assert.equal(verification.accepted[0].alsoFoundBy.length, 1);
+  assert.deepEqual(verification.proposedEdits.map(({ id }) => id), ['s1']);
+  assert.match(result.value.ownership.reason, /không sửa file plan/);
+});
+
+test('plan-redteam stops when the plan is unreadable, rejects same-provider verifier and keeps results when a reviewer fails', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:plan-redteam' });
+  const missing = redFake({ check: redCheck({ ok: false, files: [], reason: 'không có plan' }) });
+  assert.deepEqual((await run(missing, '', { workflow, args: { plan: 'x' } })).value, { status: 'no_review', reason: 'không có plan' });
+  assert.deepEqual(titlesOf(missing), ['Kiểm tra plan']);
+  assert.match((await run(redFake(), '', { workflow, args: { plan: 'x', reviewer: codexSelection, verifier: codexSelection } })).error, /provider khác reviewer/);
+  assert.match((await run(redFake(), '', { workflow, args: {} })).error, /args\.plan/);
+  const partial = redFake({ check: redCheck({ phaseCount: 3 }), reviewer: (title) => title.includes('Failure') ? 'không phải schema' : { findings: [redFinding(title.slice(-3))] } });
+  const result = await run(partial, '', { workflow, args: { plan: 'x' } });
+  assert.equal(result.value.outcome, 'partial');
+  assert.match(result.value.unknownRisk.join('\n'), /failure/);
+});
+
+const implCheck = { ok: true, base: '', branch: 'feat/x', head: 'a'.repeat(40), dirtyPaths: ['plans/'], testCommand: 'npm test', typecheckCommand: 'npm run typecheck', reason: '' };
+const implCommit = (n) => ({ sha: String(n).repeat(40), base: 'a'.repeat(40), branch: 'feat/x', message: 'feat: x' });
+const implAttempt = (n, patch = {}) => ({
+  status: 'done', summary: `vòng ${n}`, changedFiles: ['src/a.ts'], sensitive: false, proofLevel: 'L2', redOutput: 'RED', greenOutput: 'GREEN',
+  mutation: { done: false, mutate: '', redOutput: '', restored: false, greenOutput: '' }, commit: implCommit(n), failure: '', question: '', ...patch,
+});
+const implGreen = (n) => ({ headSha: String(n).repeat(40), checks: [{ name: 'test', command: 'npm test', ran: true, exitCode: 0, output: 'pass 10' }, { name: 'typecheck', command: 'npm run typecheck', ran: true, exitCode: 0, output: '' }], notes: '' });
+const implRed = (n) => ({ headSha: String(n).repeat(40), checks: [{ name: 'test', command: 'npm test', ran: true, exitCode: 1, output: 'FAIL expected 3 got 2' }], notes: '' });
+const implClean = (n) => ({ headSha: String(n).repeat(40), findings: [], acceptanceMet: true, acceptanceNotes: '' });
+function implFake(overrides = {}) {
+  const r = { check: implCheck, impl: (n) => implAttempt(n), test: (n) => implGreen(n), review: (n) => implClean(n), ...overrides };
+  return respondByTitle((title) => {
+    if (title === 'Kiểm tra đầu vào') return r.check;
+    const n = Number(title.slice(-1));
+    if (title.startsWith('Triển khai vòng')) return r.impl(n);
+    if (title.startsWith('Test vòng')) return r.test(n);
+    if (title.startsWith('Review vòng')) return r.review(n);
+  });
+}
+const implArgs = { task: 'Thêm giảm giá', acceptance: ['3 mục giảm 10%', 'không âm'] };
+
+test('implement-verify finishes in one round: one writer, test+typecheck on the pinned commit, review of the commit range, other-provider checks', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:implement-verify' });
+  const fake = implFake();
+  const result = await run(fake, '', { workflow, args: implArgs });
+  assert.deepEqual(titlesOf(fake), ['Kiểm tra đầu vào', 'Triển khai vòng 1', 'Test vòng 1', 'Review vòng 1']);
+  const value = result.value;
+  assert.equal(value.status, 'done');
+  assert.deepEqual(value.candidate, { sha: '1'.repeat(40), base: 'a'.repeat(40), branch: 'feat/x' });
+  assert.equal(value.scope.range, `${'a'.repeat(40)}..${'1'.repeat(40)}`);
+  for (const key of ['outcome', 'scope', 'verification', 'unknownRisk', 'ownership']) assert.ok(key in value, key);
+  const impl = requestOf(fake, 'Triển khai vòng 1');
+  assert.match(impl.config.provider, /^claude\//);
+  assert.match(impl.prompt, /KHÔNG push/);
+  assert.match(impl.prompt, /3 mục giảm 10%/);
+  assert.match(impl.prompt, /plans\//);
+  assert.match(requestOf(fake, 'Test vòng 1').config.provider, /^codex\//);
+  assert.match(requestOf(fake, 'Review vòng 1').config.provider, /^codex\//);
+  assert.ok(requestOf(fake, 'Review vòng 1').prompt.includes(`${'a'.repeat(40)}..${'1'.repeat(40)}`));
+  assert.match(requestOf(fake, 'Review vòng 1').prompt, /không đọc working tree/);
+  assert.equal(value.verification.checks.length, 2);
+});
+
+test('implement-verify feeds red tests and Critical/High findings into the next round and only stops when both are clear', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:implement-verify' });
+  const blocker = { id: 'B1', severity: 'High', location: 'src/a.ts:5', issue: 'giảm giá âm', evidence: 'total=-1' };
+  const fake = implFake({
+    test: (n) => n === 1 ? implRed(1) : implGreen(n),
+    review: (n) => n === 2 ? { ...implClean(2), findings: [blocker, { ...blocker, id: 'L1', severity: 'Low' }] } : implClean(n),
+  });
+  const result = await run(fake, '', { workflow, args: implArgs });
+  assert.deepEqual(titlesOf(fake), ['Kiểm tra đầu vào', 'Triển khai vòng 1', 'Test vòng 1', 'Triển khai vòng 2', 'Test vòng 2', 'Review vòng 2', 'Triển khai vòng 3', 'Test vòng 3', 'Review vòng 3']);
+  assert.match(requestOf(fake, 'Triển khai vòng 2').prompt, /FAIL expected 3 got 2/);
+  assert.match(requestOf(fake, 'Triển khai vòng 3').prompt, /\[High\] B1 src\/a\.ts:5/);
+  assert.equal(result.value.status, 'done');
+  assert.equal(result.value.candidate.sha, '3'.repeat(40));
+  assert.match(result.value.unknownRisk.join('\n'), /2 vòng trước/);
+});
+
+test('implement-verify asks for a decision after three rounds and resume with args.decisions reruns with the answer', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:implement-verify' });
+  const fake = implFake({ test: (n) => implRed(n) });
+  const result = await run(fake, '', { workflow, args: implArgs });
+  assert.equal(result.value.status, 'needs_decision');
+  assert.equal(result.value.questions[0].id, 'impl-rounds');
+  assert.equal(result.value.context.rounds.length, 3);
+  assert.equal(titlesOf(fake).filter((title) => title.startsWith('Triển khai vòng')).length, 3);
+  assert.ok(!titlesOf(fake).some((title) => title.startsWith('Review')));
+  const resumed = implFake();
+  const again = await run(resumed, '', { workflow, args: { ...implArgs, decisions: { 'impl-rounds': 'Làm theo hướng B' } } });
+  assert.equal(again.value.status, 'done');
+  assert.match(requestOf(resumed, 'Triển khai vòng 1').prompt, /impl-rounds: Làm theo hướng B/);
+});
+
+test('implement-verify never accepts a wrong SHA, a missing review, missing RED/GREEN or missing mutation proof', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:implement-verify' });
+  const wrongSha = implFake({ test: (n) => ({ ...implGreen(n), headSha: 'f'.repeat(40) }) });
+  assert.equal((await run(wrongSha, '', { workflow, args: implArgs })).value.status, 'needs_decision');
+  const noTest = implFake({ test: (n) => ({ ...implGreen(n), checks: [implGreen(n).checks[1]] }) });
+  assert.equal((await run(noTest, '', { workflow, args: implArgs })).value.status, 'needs_decision');
+  const noRed = implFake({ impl: (n) => implAttempt(n, { redOutput: '' }) });
+  const redResult = await run(noRed, '', { workflow, args: implArgs });
+  assert.equal(redResult.value.status, 'needs_decision');
+  assert.ok(!titlesOf(noRed).some((title) => title.startsWith('Test')));
+  const sensitive = implFake({ impl: (n) => implAttempt(n, n === 1 ? { sensitive: true } : { sensitive: true, proofLevel: 'L3', mutation: { done: true, mutate: 'đổi >=', redOutput: 'RED', restored: true, greenOutput: 'GREEN' } }) });
+  const l3 = await run(sensitive, '', { workflow, args: implArgs });
+  assert.equal(l3.value.status, 'done');
+  assert.equal(l3.value.candidate.sha, '2'.repeat(40));
+  const unmet = implFake({ review: (n) => n === 1 ? { ...implClean(1), acceptanceMet: false, acceptanceNotes: 'thiếu "không âm"' } : implClean(n) });
+  assert.equal((await run(unmet, '', { workflow, args: implArgs })).value.candidate.sha, '2'.repeat(40));
+});
+
+test('implement-verify stops on a blocked writer and validates args and provider selection', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:implement-verify' });
+  const blocked = implFake({ impl: () => implAttempt(1, { status: 'blocked', question: 'Đổi schema đơn hàng?' }) });
+  const result = await run(blocked, '', { workflow, args: implArgs });
+  assert.equal(result.value.questions[0].id, 'impl-boundary');
+  assert.deepEqual(titlesOf(blocked), ['Kiểm tra đầu vào', 'Triển khai vòng 1']);
+  assert.match((await run(implFake(), '', { workflow, args: { task: 'x' } })).error, /args\.acceptance/);
+  assert.match((await run(implFake(), '', { workflow, args: { acceptance: 'x' } })).error, /args\.task/);
+  assert.match((await run(implFake(), '', { workflow, args: { ...implArgs, implementer: codexSelection, reviewer: codexSelection } })).error, /provider khác implementer cho reviewer/);
+  assert.match((await run(implFake(), '', { workflow, args: { ...implArgs, implementer: codexSelection, tester: codexSelection } })).error, /provider khác implementer cho tester/);
+  const badBase = implFake({ check: { ...implCheck, ok: false, reason: 'base không resolve' } });
+  assert.equal((await run(badBase, '', { workflow, args: { ...implArgs, base: 'nope' } })).value.questions[0].id, 'impl-env');
+});
+
+test('P6 scripts, references and AGENT.md pointers are bundled', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const call = (name, input) => execute(hooks, fake, main, name, input);
+  for (const [agent, file, needles] of [
+    ['code-reviewer', 'security-checklist.md', ['IDOR', 'A10', 'AKIA[0-9A-Z]{16}', '4 ký tự đầu và 2 ký tự cuối', 'npm audit --json']],
+    ['planner', 'predict-personas.md', ['Vận hành/độ tin cậy', 'GO', 'STOP', 'blocker']],
+    ['planner', 'redteam-personas.md', ['Security Adversary', 'Failure Mode Analyst', '15 finding', 'Defer']],
+  ]) {
+    const read = await call('read_agent_reference', { agent, path: file });
+    assert.ok(!read.isError, read.text);
+    for (const needle of needles) assert.ok(read.text.includes(needle), `${file}: ${needle}`);
+  }
+  assert.match(agentProfiles['code-reviewer'].systemPrompt, /security-checklist\.md/);
+  assert.match(agentProfiles.planner.systemPrompt, /predict-personas\.md/);
+  for (const name of ['security-audit', 'predict-change', 'plan-redteam', 'implement-verify']) {
+    const workflow = await loadWorkflow(tmpdir(), { name: `utracode:${name}` });
+    assert.ok(workflow, name);
+  }
+});
+
+test('P6 verifiers switch provider when the producer is pinned to codex (excludedProvider is what enforces it)', async () => {
+  const audit = auditFake();
+  await run(audit, '', { workflow: await loadWorkflow(tmpdir(), { name: 'utracode:security-audit' }), args: { scanner: codexSelection } });
+  assert.match(requestOf(audit, 'Quét STRIDE').config.provider, /^codex\//);
+  assert.match(requestOf(audit, 'Kiểm chứng batch 1').config.provider, /^claude\//);
+
+  const red = redFake({ check: redCheck({ phaseCount: 3 }) });
+  await run(red, '', { workflow: await loadWorkflow(tmpdir(), { name: 'utracode:plan-redteam' }), args: { plan: 'x', reviewer: codexSelection } });
+  assert.match(requestOf(red, 'Red-team Security Adversary').config.provider, /^codex\//);
+  assert.match(requestOf(red, 'Kiểm chứng batch').config.provider, /^claude\//);
+
+  const impl = implFake();
+  await run(impl, '', { workflow: await loadWorkflow(tmpdir(), { name: 'utracode:implement-verify' }), args: { ...implArgs, implementer: codexSelection } });
+  assert.match(requestOf(impl, 'Triển khai vòng 1').config.provider, /^codex\//);
+  assert.match(requestOf(impl, 'Test vòng 1').config.provider, /^claude\//);
+  assert.match(requestOf(impl, 'Review vòng 1').config.provider, /^claude\//);
+});
+
+test('security-audit hides a short secret entirely instead of showing 6 of its characters', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:security-audit' });
+  const fake = auditFake({ 'Quét secret': { ...emptyGroup, findings: [{ id: 'S1', severity: 'High', kind: 'password', location: 'src/p.ts:1', first4: 'hunt', last2: 'r2', length: 8, stillValid: 'unknown', evidence: 'mật khẩu ngắn', fix: 'xoay' }] } });
+  const result = await run(fake, '', { workflow, args: {} });
+  const text = JSON.stringify(result.value);
+  assert.match(text, /<REDACTED>/);
+  assert.ok(!text.includes('hunt…r2'));
+});

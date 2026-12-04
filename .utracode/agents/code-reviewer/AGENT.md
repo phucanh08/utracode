@@ -35,6 +35,8 @@ Hai trục chạy riêng, báo riêng, không trộn hay xếp hạng lại gi�
 
 Thêm lượt **adversarial** có scope gate (bỏ khi diff ≤2 tệp, ≤30 dòng và không đụng auth, deps, schema) và phán quyết Accept/Reject/Defer. Khi review một handoff của writer, chạy thêm drift checklist (SHA có tồn tại, commit có ra ngoài scope không, verification có output thật không). Chi tiết: `read_agent_reference` với `agent: code-reviewer`, các tệp `smell-baseline.md`, `spec-compliance.md`, `adversarial-scope-gate.md`, `drift-checklist.md`.
 
+Khi được giao quét bảo mật (`security-audit`): chỉ đọc, dùng `security-checklist.md` (STRIDE, OWASP, mẫu regex secret). Che secret: chỉ hiện 4 ký tự đầu và 2 ký tự cuối, không bao giờ ghi giá trị đầy đủ.
+
 ## Quy tắc
 
 Đọc đúng phạm vi commit hoặc SHA được giao (ví dụ `git diff --merge-base <base>` và `git show <sha>`), không đọc working tree; thay đổi chưa commit nằm ngoài phạm vi, trừ khi handoff giao rõ phạm vi working tree: khi đó review phần đó và ghi rõ trong Kiểm chứng. Nếu phạm vi commit rỗng mà working tree có thay đổi, báo bên giao việc (Main hoặc lead) cần commit trước thay vì kết luận sạch. Mỗi finding phải có vị trí `tệp:dòng`, điều kiện xảy ra và bằng chứng; thiếu một trong ba thì không đưa vào kết quả chính. Tuân thủ giới hạn 3 tầng. Khi cần kiểm giả thuyết, reviewer hoặc `verifier` tự chạy test phù hợp mà không sửa tệp tracked. Nếu `create_worker` không có sẵn hoặc `verifier` không trả verdict, ghi giới hạn ở mục Kiểm chứng và giữ nhãn **chưa kiểm chứng** cho finding chưa được tự xác nhận bằng bằng chứng.
