@@ -120,8 +120,8 @@ if (scope === undefined) {
     `Chỉ đọc, không sửa tệp. Kiểm tra phạm vi review theo commit so với base "${base}" bằng git:\n` +
     `1. git rev-parse --verify "${base}^{commit}" — không resolve được thì ok=false, nêu lý do.\n` +
     `2. git merge-base "${base}" HEAD — không có thì ok=false.\n` +
-    `3. git diff --merge-base "${base}" --name-only và git log --oneline "${base}..HEAD". Diff rỗng (không có tệp đổi) thì ok=false, reason nói rõ không có gì để review.\n` +
-    `4. git diff --merge-base "${base}" --numstat: lines = tổng dòng thêm + xoá. sensitive=true nếu diff đụng auth/phân quyền, crypto, dependency (package.json, lockfile), schema DB/migration, biến môi trường hoặc route API (sensitiveReason nói rõ; rỗng khi false).\n` +
+    `3. git diff --merge-base "${base}" HEAD --name-only và git log --oneline "${base}..HEAD". Diff rỗng (không có tệp đổi) thì ok=false, reason nói rõ không có gì để review.\n` +
+    `4. git diff --merge-base "${base}" HEAD --numstat: lines = tổng dòng thêm + xoá. sensitive=true nếu diff đụng auth/phân quyền, crypto, dependency (package.json, lockfile), schema DB/migration, biến môi trường hoặc route API (sensitiveReason nói rõ; rỗng khi false).\n` +
     `5. specRefs: các tham chiếu issue/plan nhắc trong thông điệp commit (#123, Closes #45, đường dẫn plans/.../phase-XX.md); mảng rỗng nếu không có.\n` +
     `Bỏ qua working tree và thay đổi chưa commit. Trả ok, base (đúng "${base}"), mergeBase (SHA đầy đủ), head (SHA đầy đủ của HEAD), commits (mỗi phần tử "<sha ngắn> <tiêu đề>", cũ → mới), files (đường dẫn tệp đổi), lines, sensitive, sensitiveReason, specRefs và reason (rỗng khi ok=true).`,
     { agentType: "explorer", label: "Kiểm tra phạm vi", phase: "Kiểm tra phạm vi", schema: scopeSchema },
@@ -146,10 +146,12 @@ if (scope === undefined) {
 const sensitivePath = /(^|\/)(auth|middleware|security|crypto)(\/|[._-]|$)|(^|\/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|go\.(mod|sum)|Cargo\.(toml|lock)|poetry\.lock|Gemfile(\.lock)?)$|(^|\/)(schema|migrations?|prisma)(\/|[._-]|$)|\.sql$|(^|\/)\.env/i;
 const gate = (stats) => {
   if (adversarialArg === true) return { run: true, reason: "args.adversarial=true" };
+  const hits = stats ? stats.files.filter((file) => sensitivePath.test(file)) : [];
+  if (stats && (stats.sensitive || hits.length)) {
+    return { run: true, reason: `Đụng auth/deps/schema nên không bỏ qua dù args.adversarial=${adversarialArg}: ${stats.sensitiveReason || hits.join(", ")}` };
+  }
   if (adversarialArg === false) return { run: false, reason: "args.adversarial=false" };
   if (!stats) return { run: false, reason: "Không có thống kê diff (args.scope tự cấp): truyền args.adversarial=true để chạy." };
-  const hits = stats.files.filter((file) => sensitivePath.test(file));
-  if (stats.sensitive || hits.length) return { run: true, reason: `Đụng auth/deps/schema: ${stats.sensitiveReason || hits.join(", ")}` };
   if (stats.files.length > 2 || stats.lines > 30) return { run: true, reason: `Trên ngưỡng (${stats.files.length} tệp, ${stats.lines} dòng).` };
   return { run: false, reason: `Adversarial: skipped (below threshold: ${stats.files.length} tệp, ${stats.lines} dòng, không đụng auth/deps/schema).` };
 };
@@ -171,22 +173,28 @@ const jobs = {
 if (specSource) {
   jobs.spec = () => agent(
     `Trục SPEC (tách khỏi chất lượng; không bàn về style). Tìm spec rồi đối chiếu từng yêu cầu với diff: thiếu (MISSING), làm thừa ngoài spec (EXTRA), làm sai (WRONG). Mỗi finding trích nguyên dòng spec (specQuote) và vị trí trong diff. Không tìm được hoặc không đọc được spec thì specFound=false và findings rỗng; không tự đoán yêu cầu. ${refsHint} (spec-compliance.md).\n${specSource}\n${scope}`,
-    { ...reviewerOptions, label: "Review spec", schema: specFindingsSchema },
+    { ...reviewerOptions, label: "Review spec", schema: specFindingsSchema, includeProvider: true },
   );
 }
 if (adversarialGate.run) {
   jobs.adversarial = () => agent(
     `Trục ADVERSARIAL: phá code. Giả định yêu cầu đã đáp ứng; tìm mọi cách thay đổi này vẫn hỏng, bị khai thác hoặc cho kết quả sai (bảo mật, giả định sai, lỗi và cạn tài nguyên, race, hỏng dữ liệu, chuỗi cung ứng, quan sát). Chỉ dòng thêm/sửa. Không khen, chỉ báo vấn đề; không có thì findings rỗng. Mỗi finding có cách kích hoạt và tác động. ${refsHint} (adversarial-scope-gate.md).\n${scope}`,
-    { ...reviewerOptions, label: "Review adversarial", schema: adversarialSchema },
+    { ...reviewerOptions, label: "Review adversarial", schema: adversarialSchema, includeProvider: true },
   );
 }
 const names = Object.keys(jobs);
 const outputs = await parallel(names.map((name) => jobs[name]));
 const got = Object.fromEntries(names.map((name, index) => [name, outputs[index]]));
 
-const qualityResult = got.quality;
-if (!qualityResult) return null;
-const { provider: actualReviewerProvider, value: review } = qualityResult;
+// Giữ kết quả của các trục còn lại khi một trục lỗi; chỉ trả null khi không trục nào có kết quả.
+const specOut = got.spec?.value;
+const adversarialOut = got.adversarial?.value;
+if (!got.quality && !specOut && !adversarialOut) return null;
+const qualityFailed = !got.quality;
+if (qualityFailed) log("Trục chất lượng lỗi hoặc không trả đúng schema; giữ kết quả các trục còn lại.");
+const review = got.quality?.value ?? { findings: [] };
+const reviewerProviders = [got.quality, got.spec, got.adversarial].filter(Boolean).map(({ provider }) => provider);
+const actualReviewerProvider = reviewerProviders[0];
 
 // Ba trục dùng chung một batch verify; ID của spec và adversarial được thêm tiền tố để không đụng ID của trục chất lượng.
 const taken = new Set(review.findings.map(({ id }) => id));
@@ -196,8 +204,8 @@ const uniqueId = (prefix, id) => {
   taken.add(value);
   return value;
 };
-const specFindings = (got.spec?.findings ?? []).map((finding) => ({ ...finding, id: uniqueId("S-", finding.id) }));
-const adversarialFindings = (got.adversarial?.findings ?? []).map((finding) => ({ ...finding, id: uniqueId("A-", finding.id) }));
+const specFindings = (specOut?.findings ?? []).map((finding) => ({ ...finding, id: uniqueId("S-", finding.id) }));
+const adversarialFindings = (adversarialOut?.findings ?? []).map((finding) => ({ ...finding, id: uniqueId("A-", finding.id) }));
 const toVerifierShape = {
   spec: ({ id, kind, severity, location, specQuote, issue, evidence }) =>
     ({ id, severity, location, issue: `[${kind}] ${issue}`, evidence: `Spec: "${specQuote}". ${evidence}` }),
@@ -217,14 +225,14 @@ let sameProvider = false;
 if (batch.length) {
   phase("Kiểm chứng finding");
   const verificationResult = await agent(
-    `Thử bác bỏ từng finding trong batch dựa trên code và test. Giữ nguyên ID trong verdict. Finding có thể đến từ trục chất lượng, Spec (ID bắt đầu S-) hoặc adversarial (ID bắt đầu A-); kiểm từng cái theo bằng chứng của nó, không xếp hạng giữa các trục.\nPhạm vi: ${scope}\n${JSON.stringify(batch)}`,
+    `Thử bác bỏ từng finding trong batch dựa trên code và test. Giữ nguyên ID trong verdict. Finding có thể đến từ trục chất lượng, Spec (ID bắt đầu S-) hoặc adversarial (ID bắt đầu A-); kiểm từng cái theo bằng chứng của nó, không xếp hạng giữa các trục.\n${specSource ? `Spec cho finding S-*:\n${specSource}\n` : ""}Phạm vi: ${scope}\n${JSON.stringify(batch)}`,
     { provider: verifier?.provider, model: verifier?.model, effort: verifier?.effort,
       agentType: "verifier", label: "Kiểm chứng batch", phase: "Kiểm chứng finding", schema: verdictsSchema,
       excludedProvider: actualReviewerProvider, includeProvider: true },
   );
   verification = verificationResult?.value ?? null;
   // Verifier chỉ chạy cùng provider với reviewer khi bên gọi không chọn rõ provider và provider còn lại không khả dụng.
-  sameProvider = Boolean(verificationResult) && verificationResult.provider === actualReviewerProvider;
+  sameProvider = Boolean(verificationResult) && reviewerProviders.includes(verificationResult.provider);
   if (sameProvider) log(`Kiểm chứng cùng provider (${actualReviewerProvider}): provider khác không khả dụng, nên độ độc lập thấp hơn.`);
   if (!verification) log("Verifier chưa trả được verdict theo schema.");
 }
@@ -265,12 +273,12 @@ const settle = (axis) => {
 };
 const quality = settle("quality");
 const spec = specSource
-  ? (got.spec?.specFound === false || !got.spec
-    ? { status: got.spec ? "no spec" : "failed", reason: got.spec ? `Không đọc được spec (${got.spec.specSource || specSource}).` : "Bước review Spec lỗi hoặc không trả đúng schema.", findings: [], refuted: 0 }
-    : { status: "reviewed", source: got.spec.specSource, ...settle("spec") })
+  ? (specOut?.specFound === false || !specOut
+    ? { status: specOut ? "no spec" : "failed", reason: specOut ? `Không đọc được spec (${specOut.specSource || specSource}).` : "Bước review Spec lỗi hoặc không trả đúng schema.", findings: [], refuted: 0 }
+    : { status: "reviewed", source: specOut.specSource, ...settle("spec") })
   : { status: "no spec", reason: "Không có args.spec và commit không nhắc issue/plan.", findings: [], refuted: 0 };
 const adversarial = adversarialGate.run
-  ? (got.adversarial ? { status: "reviewed", reason: adversarialGate.reason, ...settle("adversarial") }
+  ? (adversarialOut ? { status: "reviewed", reason: adversarialGate.reason, ...settle("adversarial") }
     : { status: "failed", reason: "Bước adversarial lỗi hoặc không trả đúng schema.", findings: [], refuted: 0 })
   : { status: "skipped", reason: adversarialGate.reason, findings: [], refuted: 0 };
 
@@ -282,5 +290,6 @@ return {
   adversarial,
   adjudication,
   deferred,
+  ...(qualityFailed ? { quality: { status: "failed", reason: "Bước review chất lượng lỗi hoặc không trả đúng schema." } } : {}),
   ...(sameProvider ? { verification: `Kiểm chứng cùng provider (${actualReviewerProvider}): provider khác không khả dụng.` } : {}),
 };

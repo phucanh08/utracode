@@ -1220,7 +1220,8 @@ test('review-verify scope gate skips adversarial for a small diff and keeps it f
     ['lockfile', { ...small, files: ['pnpm-lock.yaml'] }, {}, true],
     ['migration/schema', { ...small, files: ['db/migrations/001.sql'] }, {}, true],
     ['agent báo nhạy cảm (env, route)', { ...small, sensitive: true, sensitiveReason: 'thêm route API' }, {}, true],
-    ['args.adversarial=false ép bỏ', { ...small, files: ['server/auth/login.ts'] }, { adversarial: false }, false],
+    ['args.adversarial=false ép bỏ diff nhỏ', small, { adversarial: false }, false],
+    ['args.adversarial=false không bỏ qua diff đụng auth', { ...small, files: ['server/auth/login.ts'] }, { adversarial: false }, true],
     ['args.adversarial=true ép chạy', small, { adversarial: true }, true],
   ]) {
     const fake = axesFake({ check });
@@ -1231,6 +1232,35 @@ test('review-verify scope gate skips adversarial for a small diff and keeps it f
   }
   const fake = axesFake();
   assert.match((await run(fake, '', { workflow, args: { adversarial: 'yes' } })).error, /args\.adversarial/);
+});
+
+test('review-verify keeps Spec and adversarial results when the quality axis fails, and gives the verifier the spec', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  const fake = fakePaseo({
+    waitForFinish({ title }) {
+      const response = title === 'Review spec' ? { specFound: true, specSource: 'args.spec', findings: [specFinding] }
+        : title === 'Review adversarial' ? { findings: [adversarialFinding] }
+        : title === 'Review diff' ? { nope: true }
+        : { verdicts: [{ id: 'S-1', verdict: 'confirmed', evidence: 'ok' }, { id: 'A-1', verdict: 'confirmed', evidence: 'ok' }] };
+      return { status: 'idle', lastMessage: JSON.stringify(response) };
+    },
+  });
+  const { value } = await run(fake, '', { workflow, args: { scope: 'x', spec: 'Điều kiện R1 đầy đủ', adversarial: true } });
+  assert.equal(value.quality.status, 'failed');
+  assert.deepEqual([value.spec.findings.map(({ id }) => id), value.adversarial.findings.map(({ id }) => id)], [['S-1'], ['A-1']]);
+  const verifier = fake.children.find(({ request }) => request.title === 'Kiểm chứng batch').request;
+  assert.ok(verifier.prompt.includes('Điều kiện R1 đầy đủ'));
+  const none = fakePaseo({ waitForFinish: () => ({ status: 'idle', lastMessage: '{}' }) });
+  assert.equal((await run(none, '', { workflow, args: { scope: 'x' } })).value, null);
+});
+
+test('review-verify scope check reads the diff between the pinned refs, not the working tree', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  const fake = axesFake();
+  await run(fake, '', { workflow, args: {} });
+  const prompt = fake.children[0].request.prompt;
+  assert.match(prompt, /git diff --merge-base "main" HEAD --name-only/);
+  assert.match(prompt, /git diff --merge-base "main" HEAD --numstat/);
 });
 
 test('review-verify drops refuted findings per axis and defers an unverified Medium', async () => {
