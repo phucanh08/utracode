@@ -18,8 +18,9 @@ const rules: Array<[type: string, pattern: RegExp]> = [
 // nên chuỗi dài lặp từ khoá không gây quay lui bậc hai. Việc kiểm từ khoá làm trên khoá đã tách.
 const keyStart = /(?<![\w.-])(["']?)([\w.-]+)\1(\s*[=:]\s*)/g;
 const secretKey = /(?:SECRET|TOKEN|PASSWORD|API_?KEY|PRIVATE_?KEY)(?!S\b)/i;
-// Giá trị trong nháy: thử theo kiểu có escape (\" hoặc \'), rồi theo kiểu shell không escape ('...\').
-const valueAt = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|"[^"\n]*"|'[^'\n]*'|[^\s"',;}]+/y;
+// Giá trị trong nháy kép có escape JSON (\"). Nháy đơn theo quy tắc shell: không có escape, nên
+// 'abc\' kết thúc ở nháy đơn kế tiếp và không nuốt phép gán sau nó trên cùng dòng.
+const valueAt = /"(?:[^"\\\n]|\\.)*"|"[^"\n]*"|'[^'\n]*'|[^\s"',;}]+/y;
 
 function redactKeyValues(text: string): string {
   let out = "";

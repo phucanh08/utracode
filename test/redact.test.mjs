@@ -83,8 +83,8 @@ test('fork context: redact trước khi đưa vào context, trần 100 KiB và 8
 });
 
 test('redact: giá trị JSON có dấu nháy escape được che hết, không còn phần đuôi', () => {
-  const out = redactSecrets('{"db_password": "abc\\"def-rest-of-secret", "x": 1} và \'api_key\': \'q\\\'tail-secret\'');
-  assert.ok(!out.includes('rest-of-secret') && !out.includes('tail-secret'), out);
+  const out = redactSecrets('{"db_password": "abc\\"def-rest-of-secret", "x": 1}');
+  assert.ok(!out.includes('rest-of-secret'), out);
   assert.ok(out.includes('"x": 1'));
 });
 
@@ -112,4 +112,9 @@ test('redact: chuỗi lặp từ khoá chạy tuyến tính, nháy shell kết t
   const nested = redactSecrets('{"cmd": "export PASSWORD=hunter2 && run", "ok": true}');
   assert.ok(!nested.includes('hunter2'), nested);
   assert.ok(nested.includes('"ok": true'));
+});
+
+test('redact: hai phép gán nháy đơn shell cùng dòng đều được che', () => {
+  const out = redactSecrets("export A_TOKEN='abc\\' B_PASSWORD='hunter2value'");
+  assert.ok(!out.includes('hunter2value') && !out.includes('abc'), out);
 });

@@ -98,14 +98,15 @@ function installApi() {
   // (mỗi kết quả null có đúng một bản ghi, kể cả khi các nhóm chạy chồng nhau).
   let activeGroups = 0;
   let unclaimed = 0;
-  const group = async (kind, count, work) => {
+  const group = async (kind, source, work) => {
     const startPhase = currentPhase;
     const where = startPhase ? ` (giai đoạn ${startPhase})` : "";
     activeGroups++;
     try {
-      return await Promise.all(Array.from({ length: count }, async (_, index) => {
+      // Như Array.prototype.map: bỏ qua vị trí trống của mảng thưa, giữ nguyên chỉ số.
+      return await Promise.all(Array.prototype.map.call(source, async (entry, index) => {
         try {
-          const value = await work(index);
+          const value = await work(entry, index);
           if (value === null || value === undefined) {
             if (unclaimed > 0) unclaimed--;
             else recordFailure(`${kind}[${index}]${where}`, `${kind} trả null`);
@@ -120,10 +121,10 @@ function installApi() {
       activeGroups--;
     }
   };
-  const parallel = (thunks) => group("parallel", thunks.length, (index) => thunks[index]());
-  const pipeline = (items, ...stages) => group("pipeline", items.length, async (index) => {
-    let previous = items[index];
-    for (const stage of stages) previous = await stage(previous, items[index], index);
+  const parallel = (thunks) => group("parallel", thunks, (thunk) => thunk());
+  const pipeline = (items, ...stages) => group("pipeline", items, async (item, index) => {
+    let previous = item;
+    for (const stage of stages) previous = await stage(previous, item, index);
     return previous;
   });
 

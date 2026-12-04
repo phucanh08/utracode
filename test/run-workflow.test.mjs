@@ -3907,3 +3907,15 @@ test('runner: overlapping groups keep one record per null, toJSON undefined stay
   `)).value;
   assert.equal(phased.failedSteps[0].step, 'parallel[0] (giai đoạn A)');
 });
+
+test('runner: pipeline captures the item once, skips sparse holes like map, and calls thunks without a bound this', async () => {
+  const value = (await run(fakePaseo(), `
+    const items = [1];
+    const piped = await pipeline(items, async (prev) => { items[0] = 2; return prev; }, async (prev, item) => [prev, item]);
+    let calls = 0;
+    const sparse = await pipeline(Array(2), async () => { calls++; return 5; });
+    const strict = await parallel([function () { "use strict"; return this === undefined; }]);
+    return { piped, calls, sparse: sparse.length, strict };
+  `)).value;
+  assert.deepEqual(value, { piped: [[1, 1]], calls: 0, sparse: 2, strict: [true] });
+});
