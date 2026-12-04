@@ -16,4 +16,4 @@ Mặc định chỉ áp khi cùng provider với lựa chọn; ghi đè sang pro
 
 ## Nguồn
 
-Quyết định gốc: plans/261203-2022-claude-parity/plan.md:15,24 (D5, D14) (kế hoạch tạm, không còn trong git). Mã hiện tại: `.utracode/agents/*/AGENT.md`, `scripts/sync-agents.mjs`.
+Quyết định gốc: `eb0d85e:plans/261203-2022-claude-parity/plan.md:15,24` (D5, D14) (plan đã gỡ khỏi index; tra bằng `git show`). Mã hiện tại: `.utracode/agents/*/AGENT.md`, `scripts/sync-agents.mjs`.

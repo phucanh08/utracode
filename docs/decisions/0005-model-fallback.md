@@ -16,4 +16,4 @@ Bước `agent()` của script bị rate limit chạy lại một lần với mo
 
 ## Nguồn
 
-Quyết định gốc: plans/261203-2022-claude-parity/plan.md:16,25-26 (D6, D15, D16) (kế hoạch tạm, không còn trong git). Mã hiện tại: `server/worker-model.ts:69`.
+Quyết định gốc: `eb0d85e:plans/261203-2022-claude-parity/plan.md:16,25-26` (D6, D15, D16) (plan đã gỡ khỏi index; tra bằng `git show`). Mã hiện tại: `server/worker-model.ts:69`.

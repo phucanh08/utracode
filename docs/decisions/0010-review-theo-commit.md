@@ -16,4 +16,4 @@ Writer phải commit trước khi review ([0011](0011-worker-commit-push-theo-br
 
 ## Nguồn
 
-Quyết định gốc: plans/261204-0759-distill-skills-to-workflows/plan.md:29 (D3) (kế hoạch tạm, không còn trong git). Mã hiện tại: `.utracode/workflows/review-verify.workflow.js:109-124`.
+Quyết định gốc: plan cục bộ, không có trong git: `plans/261204-0759-distill-skills-to-workflows/plan.md:29` (D3). Mã hiện tại: `.utracode/workflows/review-verify.workflow.js:109-124`.

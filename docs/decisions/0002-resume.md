@@ -16,4 +16,4 @@ Script rẽ nhánh theo `budget.spent()` có thể đi đường khác khi resum
 
 ## Nguồn
 
-Quyết định gốc: plans/261203-2022-claude-parity/plan.md:14,21-23 (D4, D11-D13) (kế hoạch tạm, không còn trong git). Mã hiện tại: `server/workflow/tool.ts:74-81`.
+Quyết định gốc: `eb0d85e:plans/261203-2022-claude-parity/plan.md:14,21-23` (D4, D11-D13) (plan đã gỡ khỏi index; tra bằng `git show`). Mã hiện tại: `server/workflow/tool.ts:74-81`.

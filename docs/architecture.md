@@ -93,7 +93,7 @@ Tab **Agents** có khối **Provider tạm tắt** (mỗi provider một nút b�
 `create_worker` với `fork: true` cho Worker con nhận phần hội thoại gần nhất của agent gọi (cũ → mới) làm tệp đính kèm, tối đa 100 KiB và mỗi mục tối đa 8 KiB, phần cũ hơn bị lược.
 
 - Mặc định kế thừa provider, model và effort của agent gọi; chỉ sang provider khác khi truyền rõ `provider` (kèm `model`, `effort`). Không dùng kèm `agent` hoặc `workflow`.
-- Rủi ro: hội thoại được gửi nguyên văn tới provider của Worker con, nên sang provider khác thì thông tin nhạy cảm đã xuất hiện cũng bị gửi sang. Plugin chưa lọc.
+- Rủi ro: hội thoại được gửi nguyên văn tới provider của Worker con, nên sang provider khác thì thông tin nhạy cảm đã xuất hiện cũng bị gửi sang. Plugin che secret theo mẫu (`redactSecrets`, `server/fork-context.ts:42-44`) trên từng dòng trước khi cắt, nhưng không lọc nội dung nhạy cảm không có mẫu nhận diện.
 
 Giới hạn redact của fork (`server/redact.ts`): nháy đơn theo quy tắc shell (không có escape), nên giá trị kiểu Python `'q\'tail-secret'` chỉ được che đến nháy đơn kế tiếp và phần đuôi `tail-secret` có thể lộ; nháy kép theo escape JSON được che hết. Che theo mẫu nên không bắt được secret không có tiền tố hay tên khoá nhận diện.
 

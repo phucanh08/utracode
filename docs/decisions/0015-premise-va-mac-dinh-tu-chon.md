@@ -16,4 +16,4 @@
 
 ## Nguồn
 
-Quyết định gốc: plans/261204-1325-slp-gap-now/plan.md:59-70 (G6, G1) (kế hoạch tạm, không còn trong git). Mã hiện tại: `.utracode/agents/workflow-maker/references/workflow-template.md:24`, `.utracode/workflows/clarify-task.md`.
+Quyết định gốc: plan cục bộ, không có trong git: `plans/261204-1325-slp-gap-now/plan.md:59-70` (G6, G1). Mã hiện tại: `.utracode/agents/workflow-maker/references/workflow-template.md:24`, `.utracode/workflows/clarify-task.md`.

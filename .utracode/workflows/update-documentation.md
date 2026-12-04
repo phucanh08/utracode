@@ -15,7 +15,7 @@ team:
 
 Lấy từ handoff; không nêu thì suy từ hiện trạng (chưa có tài liệu → init; có → update) và ghi lựa chọn vào Kết luận. Chỉ hỏi Main khi chọn nhầm mode làm mất việc.
 
-- **init**: repo chưa có hoặc có rất ít tài liệu. Khảo sát, rồi dựng bộ khung `AGENTS.md` + `CLAUDE.md` (`@AGENTS.md`) + `docs/` (+ `docs/decisions/`) nếu repo chưa có quy ước docs; có quy ước thì làm theo nó.
+- **init**: repo chưa có hoặc có rất ít tài liệu. Khảo sát, rồi dựng bộ khung `AGENTS.md` + `CLAUDE.md` (`@AGENTS.md`, chỉ khi chưa có CLAUDE.md; xem `docs-modes.md`) + `docs/` (+ `docs/decisions/`) nếu repo chưa có quy ước docs; có quy ước thì làm theo nó.
 - **update**: khớp tài liệu với mã hiện tại hoặc thay đổi gần đây, áp luật viết docs (integrate-don't-append, one-fact-one-doc, don't-document-logic) và cập nhật bảng chỉ mục khi thêm hoặc xoá doc.
 - **summarize**: làm nhanh, chỉ cập nhật tóm tắt codebase, **không quét toàn bộ** nếu handoff không yêu cầu.
 

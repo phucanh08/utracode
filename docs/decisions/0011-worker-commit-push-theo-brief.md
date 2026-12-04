@@ -16,4 +16,4 @@ Main kiểm candidate (`git cat-file -e`, `git show --stat`) và chỉ giao mộ
 
 ## Nguồn
 
-Quyết định gốc: plans/261204-0759-distill-skills-to-workflows/plan.md:30 (D4) (kế hoạch tạm, không còn trong git). Mã hiện tại: `.utracode/agents/implementer/references/writer-rules.md`, `shared/profiles.ts`.
+Quyết định gốc: plan cục bộ, không có trong git: `plans/261204-0759-distill-skills-to-workflows/plan.md:30` (D4). Mã hiện tại: `.utracode/agents/implementer/references/writer-rules.md`, `shared/profiles.ts`.

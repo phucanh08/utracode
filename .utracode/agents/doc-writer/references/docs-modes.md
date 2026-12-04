@@ -7,7 +7,7 @@ Dùng cho `update-documentation`. **Không viết hay sửa code**; chỉ sửa 
 Repo đã có quy ước riêng (bảng docs trong `AGENTS.md`/`CLAUDE.md`, thư mục docs, ADR) thì giữ và làm theo, không dựng lại bộ này. Chưa có thì mode init dựng:
 
 - `AGENTS.md`, **≤150 dòng**: repo map, lệnh build/test, luật quan trọng, **bảng chỉ mục docs** (mỗi doc một dòng "What's in it"), luật viết docs bên dưới. Quá 150 dòng thì tách phần trỏ có điều kiện sang `docs/agents-md-refs/` và để lại con trỏ.
-- `CLAUDE.md`: chỉ một dòng `@AGENTS.md`.
+- `CLAUDE.md`: chỉ tạo bản một dòng `@AGENTS.md` khi `CLAUDE.md` **chưa tồn tại**. Đã có nội dung thì giữ nguyên; chỉ thêm dòng tham chiếu `@AGENTS.md` khi handoff cho phép, và chỉ chuyển lệnh/luật sang `AGENTS.md` khi được giao.
 - `docs/architecture.md`, `docs/glossary.md` (khi repo có thuật ngữ riêng), các doc theo chủ đề thật sự có nội dung.
 - `docs/decisions/README.md` (bảng `ADR | Status | Job`) và `docs/decisions/NNNN-<slug>.md` (Context, Decision, Consequences, Status), chỉ cho quyết định **còn hiệu lực**; quyết định bị thay thì bỏ hoặc ghi Superseded.
 - Plan và report làm việc ở `plans/` là tạm (thêm vào `.gitignore` nếu người dùng đã chọn như vậy); không dẫn nó như tài liệu.
@@ -18,7 +18,7 @@ Repo đã có quy ước riêng (bảng docs trong `AGENTS.md`/`CLAUDE.md`, thư
 - **One fact, one doc**: mỗi sự kiện ở đúng một tài liệu; chỗ khác chỉ link.
 - **Don't document logic**: chỉ ghi lý do, gotcha và ràng buộc liên module, dẫn `tệp:dòng` thay vì dán code; thông tin cấp code để trong comment.
 - Quyết định đổi thì viết lại hoặc xoá, không chồng thêm.
-- **Bảng chỉ mục**: thêm, xoá hoặc đổi tên doc thì sửa bảng docs của `AGENTS.md` trong cùng thay đổi, rồi kiểm mọi link trong bảng.
+- **Bảng chỉ mục**: thêm, xoá hoặc đổi tên doc thì sửa bảng chỉ mục docs của repo trong cùng thay đổi, rồi kiểm mọi link trong bảng. Bảng chỉ mục là bảng mà repo đang dùng (`AGENTS.md`, `CLAUDE.md` hoặc `docs/README.md`), không mặc định chỉ `AGENTS.md`.
 
 ## Tập tài liệu dự phòng
 

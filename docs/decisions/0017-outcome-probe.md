@@ -16,4 +16,4 @@ Mức proof này bổ sung L1–L3, không thay thế.
 
 ## Nguồn
 
-Quyết định gốc: plans/261204-1325-slp-gap-now/plan.md:92 (X1) (kế hoạch tạm, không còn trong git). Mã hiện tại: `.utracode/agents/implementer/references/writer-rules.md:49,69`.
+Quyết định gốc: plan cục bộ, không có trong git: `plans/261204-1325-slp-gap-now/plan.md:92` (X1). Mã hiện tại: `.utracode/agents/implementer/references/writer-rules.md:49,69`.

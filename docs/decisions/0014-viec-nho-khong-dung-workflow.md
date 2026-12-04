@@ -16,4 +16,4 @@ Chưa có ngưỡng số tệp hoặc dòng; thêm khi thấy Main tự làm vi�
 
 ## Nguồn
 
-Quyết định gốc: plans/261204-1325-slp-gap-now/plan.md:52-57 (G7) (kế hoạch tạm, không còn trong git). Mã hiện tại: `index.server.ts:33` (`mainInstructions`).
+Quyết định gốc: plan cục bộ, không có trong git: `plans/261204-1325-slp-gap-now/plan.md:52-57` (G7). Mã hiện tại: `index.server.ts:33` (`mainInstructions`).

@@ -16,4 +16,4 @@ Số đo là của agent, script chỉ kiểm số có trong output thô. Thay �
 
 ## Nguồn
 
-Quyết định gốc: plans/261204-0759-distill-skills-to-workflows/plan.md:32 (D6) (kế hoạch tạm, không còn trong git). Mã hiện tại: `.utracode/workflows/optimize-metric.workflow.js:3,166`.
+Quyết định gốc: plan cục bộ, không có trong git: `plans/261204-0759-distill-skills-to-workflows/plan.md:32` (D6). Mã hiện tại: `.utracode/workflows/optimize-metric.workflow.js:3,166`.

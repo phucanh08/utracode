@@ -16,4 +16,4 @@ Dữ liệu cũ hơn giới hạn mất, nên các phân tích dựa trên run (
 
 ## Nguồn
 
-Quyết định gốc: plans/261203-2022-claude-parity/plan.md:20 (D10) (kế hoạch tạm, không còn trong git). Mã hiện tại: `server/workflow/run-store.ts:52-54`.
+Quyết định gốc: `eb0d85e:plans/261203-2022-claude-parity/plan.md:20` (D10) (plan đã gỡ khỏi index; tra bằng `git show`). Mã hiện tại: `server/workflow/run-store.ts:52-54`.

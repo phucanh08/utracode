@@ -16,4 +16,4 @@ Bản đi kèm được biên dịch vào `server/agent-references.generated.ts`
 
 ## Nguồn
 
-Quyết định gốc: plans/261204-0759-distill-skills-to-workflows/plan.md:27,34 (D1, D8) (kế hoạch tạm, không còn trong git). Mã hiện tại: `.utracode/agents/*/references/`, `server/agent-references.generated.ts`.
+Quyết định gốc: plan cục bộ, không có trong git: `plans/261204-0759-distill-skills-to-workflows/plan.md:27,34` (D1, D8). Mã hiện tại: `.utracode/agents/*/references/`, `server/agent-references.generated.ts`.

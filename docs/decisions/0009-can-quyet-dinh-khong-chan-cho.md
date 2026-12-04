@@ -16,4 +16,4 @@ Cần ADR resume ([0002](0002-resume.md)). Tin báo hoàn thành ghi rõ "CẦN 
 
 ## Nguồn
 
-Quyết định gốc: plans/261204-0759-distill-skills-to-workflows/plan.md:28 (D2) (kế hoạch tạm, không còn trong git). Mã hiện tại: `.utracode/workflows/predict-change.workflow.js:14,106`, `shared/profiles.ts:44-49`.
+Quyết định gốc: plan cục bộ, không có trong git: `plans/261204-0759-distill-skills-to-workflows/plan.md:28` (D2). Mã hiện tại: `.utracode/workflows/predict-change.workflow.js:14,106`, `shared/profiles.ts:44-49`.

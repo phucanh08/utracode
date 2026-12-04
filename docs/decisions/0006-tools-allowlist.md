@@ -16,4 +16,4 @@ Danh sách built-in của Claude Code là hằng cố định (`claudeBuiltInToo
 
 ## Nguồn
 
-Quyết định gốc: plans/261203-2022-claude-parity/plan.md:17,28,32 (D7, D18, ghi chú D19); bằng chứng Codex trong CHANGELOG.md (PR #3) (kế hoạch tạm, không còn trong git). Mã hiện tại: `shared/profiles.ts:72-104`.
+Quyết định gốc: `eb0d85e:plans/261203-2022-claude-parity/plan.md:17,28,32` (D7, D18, ghi chú D19); bằng chứng Codex trong CHANGELOG.md (PR #3) (plan đã gỡ khỏi index; tra bằng `git show`). Mã hiện tại: `shared/profiles.ts:72-104`.

@@ -16,4 +16,4 @@ Brief `Owned scope` của Worker vẫn là path/glob (Main kiểm bằng `git sh
 
 ## Nguồn
 
-Quyết định gốc: plans/261204-1325-slp-gap-now/plan.md:72-80 (N2) (kế hoạch tạm, không còn trong git). Mã hiện tại: `.utracode/agents/planner/references/plan-template.md`, `.utracode/agents/code-reviewer/references/spec-compliance.md`.
+Quyết định gốc: plan cục bộ, không có trong git: `plans/261204-1325-slp-gap-now/plan.md:72-80` (N2). Mã hiện tại: `.utracode/agents/planner/references/plan-template.md`, `.utracode/agents/code-reviewer/references/spec-compliance.md`.

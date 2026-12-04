@@ -16,4 +16,4 @@ Không tắt được mọi provider. Đổi cấu hình giữa run có thể l�
 
 ## Nguồn
 
-Quyết định gốc: plans/261204-0759-distill-skills-to-workflows/plan.md:33 (D9) (kế hoạch tạm, không còn trong git). Mã hiện tại: `server/worker-model.ts:59,137-152`.
+Quyết định gốc: plan cục bộ, không có trong git: `plans/261204-0759-distill-skills-to-workflows/plan.md:33` (D9). Mã hiện tại: `server/worker-model.ts:59,137-152`.

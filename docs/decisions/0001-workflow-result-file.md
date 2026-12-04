@@ -16,4 +16,4 @@ Kết quả tối đa 8 MiB nằm trên đĩa của daemon. Chỉ đọc đượ
 
 ## Nguồn
 
-Quyết định gốc: plans/261203-2022-claude-parity/plan.md:11 (D1) (kế hoạch tạm, không còn trong git). Mã hiện tại: `server/workflow/tool.ts:144`.
+Quyết định gốc: `eb0d85e:plans/261203-2022-claude-parity/plan.md:11` (D1) (plan đã gỡ khỏi index; tra bằng `git show`). Mã hiện tại: `server/workflow/tool.ts:144`.
