@@ -1,5 +1,6 @@
 import type { PaseoAgentHandle } from "@getpaseo/client";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
+import { redactSecrets } from "./redact.ts";
 
 // Trần tổng của context fork và của từng mục (byte UTF-8).
 export const forkContextLimit = 100 * 1024;
@@ -38,8 +39,10 @@ export function selectRecentLines(lines: string[], limit = forkContextLimit) {
   for (let index = lines.length - 1; index >= 0; index--) {
     const room = limit - used - 1;
     if (room <= 0) break;
-    let line = clip(lines[index], Math.min(entryLimit, room));
-    if (line.length < lines[index].length) line += " […]";
+    // Redact trước khi cắt để secret không bị cắt dở thành mảnh không khớp mẫu.
+    const source = redactSecrets(lines[index]);
+    let line = clip(source, Math.min(entryLimit, room));
+    if (line.length < source.length) line += " […]";
     const size = bytes(line) + 1;
     if (used + size > limit) break;
     kept.push(line);
