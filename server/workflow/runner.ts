@@ -204,7 +204,7 @@ export async function runWorkflow(options: RunOptions) {
       ? `${header} gặp lỗi.\n${outcome.error}`
       : needsDecision(outcome.value)
         ? `${header} CẦN QUYẾT ĐỊNH của người dùng (status needs_decision).\nKết quả ${result}\n` +
-          `Hỏi người dùng các câu trong questions, rồi chạy lại run_workflow với resumeFromRunId "${runId}" và args.decisions chứa câu trả lời. Các bước đã xong dùng cache.`
+          `Hỏi người dùng các câu trong questions, rồi chạy lại run_workflow với cùng name hoặc scriptPath, resumeFromRunId "${runId}", giữ nguyên args gốc và thêm args.decisions chứa câu trả lời (run không lưu args). Các bước đã xong dùng cache.`
         : `${header} đã hoàn thành.\nKết quả ${result}`;
     await notifyAgent(paseo, callerId, [
       summary,

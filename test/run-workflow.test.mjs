@@ -2056,8 +2056,8 @@ test('a script returning needs_decision notifies Main to ask, and resume with ar
 });
 
 test('a Worker that ends with [CẦN QUYẾT ĐỊNH] is surfaced to Main as needing a decision, not as done', async (t) => {
-  assert.match(workerHandoff, /\[CẦN QUYẾT ĐỊNH\]/);
-  assert.match(workerHandoff, /send_agent_prompt/);
+  assert.match(workerSystemPrompt(agentProfiles.explorer), /\[CẦN QUYẾT ĐỊNH\]/);
+  assert.doesNotMatch(workerHandoff, /CẦN QUYẾT ĐỊNH/);
   const { hooks } = pluginHooks(t);
   const fake = fakePaseo();
   const main = fake.register({ id: 'main', workspaceId, cwd: tmpdir(), status: 'idle', metadata: {} });
@@ -2072,4 +2072,15 @@ test('a Worker that ends with [CẦN QUYẾT ĐỊNH] is surfaced to Main as nee
   assert.match(message.text, /đã hoàn thành lượt này nhưng CẦN QUYẾT ĐỊNH/);
   assert.match(message.text, /send_agent_prompt/);
   assert.match(message.text, /Dùng A hay B\?/);
+
+  // Báo cáo chỉ trích dẫn khối giữa dòng không phải yêu cầu quyết định.
+  await create(main.agent);
+  append(fake.agents.get(fake.children[1].id), 'turn-1', { type: 'assistant_message', text: 'Review: Worker dùng khối [CẦN QUYẾT ĐỊNH] đúng chỗ.' });
+  setTurn(fake.agents.get(fake.children[1].id), null);
+  const done = await until(() => messagesTo(fake, 'main', /Review: Worker dùng/)[0], 'plain completion');
+  assert.doesNotMatch(done.text, /đã hoàn thành lượt này nhưng CẦN QUYẾT ĐỊNH/);
+
+  async function create(agent) {
+    return execute(hooks, fake, agent, 'create_worker', { title: 'W2', task: 'x', agent: 'explorer', ...codexSelection });
+  }
 });

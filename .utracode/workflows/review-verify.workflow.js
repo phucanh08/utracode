@@ -79,9 +79,13 @@ if (scope === undefined) {
   if (!check.ok || !check.commits.length || !check.files.length) {
     return { status: "no_review", base, reason: check.reason || "Diff rỗng: không có commit hoặc tệp nào để review." };
   }
-  scope = `Review theo commit, không đọc working tree và thay đổi chưa commit. HEAD đã ghim: ${check.head}; merge-base với ${check.base}: ${check.mergeBase}.\n` +
-    `Xem diff bằng: git diff --merge-base ${check.base} ${check.head}. Xem tệp tại commit bằng: git show ${check.head}:<đường dẫn>.\n` +
-    `Commit (${check.base}..${check.head}):\n${check.commits.map((commit) => `- ${commit}`).join("\n")}\n` +
+  const sha = /^[0-9a-f]{40}$/;
+  if (!sha.test(check.head) || !sha.test(check.mergeBase)) {
+    return { status: "no_review", base, reason: "Bước kiểm tra không trả SHA đầy đủ hợp lệ cho HEAD hoặc merge-base." };
+  }
+  scope = `Review theo commit, không đọc working tree và thay đổi chưa commit. HEAD đã ghim: ${check.head}; merge-base với ${base}: ${check.mergeBase}.\n` +
+    `Xem diff bằng: git diff --merge-base ${base} ${check.head}. Xem tệp tại commit bằng: git show ${check.head}:<đường dẫn>.\n` +
+    `Commit (${base}..${check.head}):\n${check.commits.map((commit) => `- ${commit}`).join("\n")}\n` +
     `Tệp đổi:\n${check.files.map((file) => `- ${file}`).join("\n")}`;
 }
 

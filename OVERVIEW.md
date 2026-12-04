@@ -41,8 +41,8 @@ Agent có thể kèm thư mục `references/` (ví dụ `workflow-maker/referenc
 
 ### Cần quyết định của người dùng
 
-- Script bắt buộc người dùng quyết định thì `return { status: "needs_decision", questions: [...] }` và kết thúc. Tin `[UtraCode]` báo hoàn thành ghi rõ "CẦN QUYẾT ĐỊNH". Main hỏi người dùng rồi chạy lại `run_workflow` với `resumeFromRunId` và `args.decisions`; các bước đã xong dùng cache (xem Resume).
-- Worker cần quyết định giữa chừng thì kết thúc lượt bằng khối `[CẦN QUYẾT ĐỊNH]` (câu hỏi và các lựa chọn). Tin báo hoàn thành của Worker được làm nổi bật; Main hỏi người dùng rồi chuyển câu trả lời bằng `send_agent_prompt`.
+- Script bắt buộc người dùng quyết định thì `return { status: "needs_decision", questions: [...] }` và kết thúc. Tin `[UtraCode]` báo hoàn thành ghi rõ "CẦN QUYẾT ĐỊNH". Main hỏi người dùng rồi chạy lại `run_workflow` với cùng `name`/`scriptPath`, `resumeFromRunId`, args gốc (run không lưu args) và thêm `args.decisions`; các bước đã xong dùng cache (xem Resume).
+- Worker cần quyết định giữa chừng thì kết thúc lượt bằng khối `[CẦN QUYẾT ĐỊNH]` đứng đầu dòng (câu hỏi và các lựa chọn; hướng dẫn nằm sau đoạn bàn giao, không đổi `workerHandoff` để hook nhận diện profile cũ). Tin báo hoàn thành của Worker được làm nổi bật; Main hỏi người dùng rồi chuyển câu trả lời bằng `send_agent_prompt`.
 
 Một bản tuỳ chỉnh hoặc bản trong repo bị lỗi định dạng được đánh dấu **Lỗi** trong danh sách. Công cụ dùng tới mục đó trả lỗi thay vì âm thầm quay về bản mặc định. Bản lỗi ở lớp bị che khuất không ảnh hưởng tới lớp đang có hiệu lực. Workflow trên host có agent lead đã bị xoá cũng trả lỗi khi dùng với `create_worker`, trừ khi truyền `agent`. Tệp Markdown không có YAML metadata trong `.utracode/workflows/` của repo được bỏ qua.
 

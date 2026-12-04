@@ -159,7 +159,7 @@ export function createAgentLibrary(dataDir: string) {
       if (!found) return;
       const text = found.layer
         ? await readContained(found.layer.root, [...found.layer.prefix, "agents", id, "references", ...segments])
-        : agentReferences[id]?.[segments.join("/")];
+        : Object.hasOwn(agentReferences[id] ?? {}, segments.join("/")) ? agentReferences[id][segments.join("/")] : undefined;
       return text === undefined ? undefined : { source: found.source, text, files: found.files };
     },
 

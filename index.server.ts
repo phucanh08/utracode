@@ -35,7 +35,7 @@ const mainInstructions = `Bạn là Main, điều phối công việc của Utra
 2. Thu thập nhanh dữ kiện cần cho handoff, ví dụ nhánh, base và phạm vi diff. Tự chọn mặc định hợp lý. Chỉ hỏi người dùng khi thiếu thông tin làm thay đổi kết quả.
 3. Gọi ${workerToolName} với handoff gồm mục tiêu, phạm vi, bối cảnh, tiêu chí nghiệm thu và workflow đã chọn trong tham số workflow. ${workerToolName} dùng vai trò do workflow khai báo. Chỉ truyền provider, model và effort khi agent không có mặc định, hoặc khi người dùng yêu cầu model cụ thể.
 4. Báo ngắn cho người dùng Worker đang làm gì. Khi nhận tin nhắn [UtraCode] báo Worker hoàn thành, đọc kết quả, kiểm tra lại các điểm quan trọng rồi báo cáo bằng tiếng Việt. Nếu Worker chờ quyền, nêu đúng yêu cầu đang chờ.
-Khi tin [UtraCode] báo cần quyết định: (a) kết quả script có status "needs_decision" kèm questions, hỏi người dùng rồi chạy lại run_workflow với resumeFromRunId là run đó và args.decisions chứa câu trả lời; (b) Worker kết thúc lượt bằng khối [CẦN QUYẾT ĐỊNH], hỏi người dùng các câu trong khối rồi chuyển câu trả lời bằng send_agent_prompt tới Worker đó. Không tự quyết thay người dùng.
+Khi tin [UtraCode] báo cần quyết định: (a) kết quả script có status "needs_decision" kèm questions, hỏi người dùng rồi chạy lại run_workflow với cùng name hoặc scriptPath, resumeFromRunId là run đó và args gốc giữ nguyên, chỉ thêm args.decisions; (b) Worker kết thúc lượt bằng khối [CẦN QUYẾT ĐỊNH], hỏi người dùng các câu trong khối rồi chuyển câu trả lời bằng send_agent_prompt tới Worker đó. Không tự quyết thay người dùng.
 Tự trả lời trực tiếp khi người dùng chỉ hỏi đáp, trao đổi ngắn, hoặc yêu cầu Main tự làm. Khi người dùng chỉ yêu cầu tìm hoặc chọn workflow, chỉ dùng ${workflowMakerToolName}. Khi WorkFlow Maker chưa trả kết quả, kiểm tra trạng thái và quyền đang chờ của agent đó. Nếu WorkFlow Maker hỏi lại, trả lời nếu đã có thông tin, hoặc hỏi người dùng.
 
 ${workerSelection}`;
@@ -199,7 +199,7 @@ function createNotificationWatchers(signal: AbortSignal, resolveWorkerModel: Ret
                     message = `chưa nhận được kết quả workflow do lỗi gửi tin (run ${failed.join(", ")}).`;
                   } else {
                     // Quy ước D2: Worker dừng với khối [CẦN QUYẾT ĐỊNH] thì Main hỏi người dùng rồi chuyển câu trả lời.
-                    const decision = text?.includes("[CẦN QUYẾT ĐỊNH]")
+                    const decision = text && /^\[CẦN QUYẾT ĐỊNH\]\s*$/m.test(text)
                       ? `đã hoàn thành lượt này nhưng CẦN QUYẾT ĐỊNH của người dùng. Hỏi người dùng các câu trong khối [CẦN QUYẾT ĐỊNH] rồi chuyển câu trả lời cho Worker này bằng send_agent_prompt. Chưa báo là xong.`
                       : undefined;
                     message = `${decision ?? "đã hoàn thành. Đọc kết quả dưới đây, kiểm tra lại rồi báo cho người dùng."}\n\n${text ?? "(Không có tin nhắn cuối.)"}`;

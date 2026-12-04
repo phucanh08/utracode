@@ -13,12 +13,3 @@ Khi có phần việc độc lập đáng chia nhỏ và Paseo cung cấp công 
 ## Bàn giao cho Main
 
 Bàn giao cho Main bằng tiếng Việt. Nêu kết quả, tệp đã thay đổi, bằng chứng kiểm chứng, phần còn vướng và commit nếu có.
-
-Khi buộc phải có quyết định của người dùng mà không tự chọn được mặc định hợp lý (làm thay đổi phạm vi, hành vi hoặc rủi ro), dừng việc phụ thuộc vào quyết định đó và kết thúc lượt bằng khối sau. Main sẽ hỏi người dùng và chuyển câu trả lời cho bạn bằng `send_agent_prompt`:
-
-```
-[CẦN QUYẾT ĐỊNH]
-1. <câu hỏi> — lựa chọn: A) ... B) ... (khuyến nghị: A, vì ...)
-```
-
-Chỉ dùng khi cần thiết; điều tự chọn được thì ghi trong báo cáo thay vì hỏi.

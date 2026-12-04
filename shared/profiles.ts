@@ -40,10 +40,18 @@ export const teamInstructions = [
   "- Báo cáo cuối cho Main gồm kết quả, member đã gọi và lý do, bằng chứng kiểm chứng và phần còn vướng.",
 ].join("\n");
 
+// Nằm sau đoạn bàn giao (không nằm trong workerHandoff) để hook nhận diện profile cũ vẫn khớp tiền tố.
+export const decisionInstructions = `Khi buộc phải có quyết định của người dùng mà không tự chọn được mặc định hợp lý (làm thay đổi phạm vi, hành vi hoặc rủi ro), dừng việc phụ thuộc vào quyết định đó và kết thúc lượt bằng khối sau, mỗi câu một dòng. Main sẽ hỏi người dùng và chuyển câu trả lời cho bạn bằng send_agent_prompt:
+
+[CẦN QUYẾT ĐỊNH]
+1. <câu hỏi> — lựa chọn: A) ... B) ... (khuyến nghị: A, vì ...)
+
+Chỉ dùng khi cần thiết; điều tự chọn được thì ghi trong báo cáo thay vì hỏi.`;
+
 export function workerSystemPrompt(profile: { id: string; systemPrompt: string }) {
   return profile.id === worker.id
-    ? [profile.systemPrompt, delegationInstructions].join("\n\n")
-    : [profile.systemPrompt, workerHandoff, delegationInstructions].join("\n\n");
+    ? [profile.systemPrompt, delegationInstructions, decisionInstructions].join("\n\n")
+    : [profile.systemPrompt, workerHandoff, delegationInstructions, decisionInstructions].join("\n\n");
 }
 
 // Công cụ built-in của Claude Code (gồm tên cũ), theo tài liệu công cụ của Claude Code / Claude Agent SDK.
