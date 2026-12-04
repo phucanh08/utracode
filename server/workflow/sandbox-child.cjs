@@ -46,7 +46,7 @@ function installApi() {
   const failedSteps = [];
   let currentPhase = "";
   const recordFailure = (step, reason) => {
-    if (failedSteps.length < 50) failedSteps.push({ step: String(step).slice(0, 120), reason: String(reason).slice(0, 200) });
+    failedSteps.push({ step: String(step).slice(0, 120), reason: String(reason).slice(0, 200) });
   };
   const stepName = (prompt, opts) => {
     const o = opts && typeof opts === "object" ? opts : {};
@@ -81,7 +81,6 @@ function installApi() {
     const value = await callAgent(prompt, opts);
     if (value === null || value === undefined) {
       recordFailure(stepName(prompt, opts) + (startPhase ? ` (giai đoạn ${startPhase})` : ""), "agent() trả null");
-      if (activeGroups > 0) unclaimed++;
     }
     return value;
   };
@@ -93,33 +92,24 @@ function installApi() {
       return "lỗi không đọc được";
     }
   };
-  // Nhóm parallel/pipeline đang chạy và số bước agent() lỗi trong nhóm chưa được thunk nào nhận.
-  // Thunk trả null mà không ném lỗi sẽ nhận một bản ghi agent() lỗi nếu có, nếu không thì tự ghi một bản
-  // (mỗi kết quả null có đúng một bản ghi, kể cả khi các nhóm chạy chồng nhau).
-  let activeGroups = 0;
-  let unclaimed = 0;
+  // Mỗi kết quả null (hay ngoại lệ) của một thunk/stage tự ghi đúng một bản ghi parallel[i]/pipeline[i].
+  // Có thể trùng với bản ghi agent() lỗi bên trong thunk, nhưng không bao giờ mất bản ghi.
   const group = async (kind, source, work) => {
     const startPhase = currentPhase;
     const where = startPhase ? ` (giai đoạn ${startPhase})` : "";
-    activeGroups++;
-    try {
-      // Như Array.prototype.map: bỏ qua vị trí trống của mảng thưa, giữ nguyên chỉ số.
-      return await Promise.all(Array.prototype.map.call(source, async (entry, index) => {
-        try {
-          const value = await work(entry, index);
-          if (value === null || value === undefined) {
-            if (unclaimed > 0) unclaimed--;
-            else recordFailure(`${kind}[${index}]${where}`, `${kind} trả null`);
-          }
-          return value;
-        } catch (error) {
-          recordFailure(`${kind}[${index}]${where}`, errorText(error));
-          return null;
+    // Như Array.prototype.map: bỏ qua vị trí trống của mảng thưa, giữ nguyên chỉ số.
+    return Promise.all(Array.prototype.map.call(source, async (entry, index) => {
+      try {
+        const value = await work(entry, index);
+        if (value === null || value === undefined) {
+          recordFailure(`${kind}[${index}]${where}`, `${kind} trả null`);
         }
-      }));
-    } finally {
-      activeGroups--;
-    }
+        return value;
+      } catch (error) {
+        recordFailure(`${kind}[${index}]${where}`, errorText(error));
+        return null;
+      }
+    }));
   };
   const parallel = (thunks) => group("parallel", thunks, (thunk) => thunk());
   const pipeline = (items, ...stages) => group("pipeline", items, async (item, index) => {
@@ -162,7 +152,8 @@ function installApi() {
     try {
       const returned = (await run()) ?? null;
       const value = withFailedSteps(returned);
-      if (failedSteps.length) safeSend({ op: "failed_steps", steps: failedSteps });
+      // Kết quả giữ đủ mọi bản ghi; tin IPC bị giới hạn kích thước nên chỉ gửi tối đa 200 bản đầu kèm tổng số.
+      if (failedSteps.length) safeSend({ op: "failed_steps", steps: failedSteps.slice(0, 200), total: failedSteps.length });
       const json = stringify(value) ?? "null";
       let count = 0;
       for (let offset = 0; offset < json.length;) {

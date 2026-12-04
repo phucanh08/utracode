@@ -3780,12 +3780,13 @@ test('plan-redteam: every reviewer null -> status failed with step names; one re
 
   const none = (await run(respond({}), '', { workflow, args: { plan: 'plans/p' } })).value;
   assert.equal(none.status, 'failed');
-  assert.deepEqual(none.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, '')),
-    ['Red-team Security Adversary', 'Red-team Assumption Destroyer']);
+  // Mỗi reviewer null có bản của agent() (tên bước) và bản của nhóm parallel[i] (quyết định A: có thể trùng, không mất).
+  const names = (value) => value.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, '')).sort();
+  assert.deepEqual(names(none), ['Red-team Assumption Destroyer', 'Red-team Security Adversary', 'parallel[0]', 'parallel[1]']);
 
   const some = (await run(respond({ 'Red-team Security Adversary': { findings: [] } }), '', { workflow, args: { plan: 'plans/p' } })).value;
   assert.equal(some.status, 'partial', JSON.stringify(some).slice(0, 400));
-  assert.deepEqual(some.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, '')), ['Red-team Assumption Destroyer']);
+  assert.deepEqual(names(some), ['Red-team Assumption Destroyer', 'parallel[1]']);
 
   const clean = (await run(respond({
     'Red-team Security Adversary': { findings: [] }, 'Red-team Assumption Destroyer': { findings: [] },
@@ -3871,11 +3872,12 @@ test('runner keeps JSON semantics, survives hostile errors, records null thunk r
   `)).value;
   assert.equal(phased.failedSteps[0].step, 'work (giai đoạn A)');
 
-  // Không ghi trùng khi thunk trả agent() null.
+  // Thunk trả agent() null: có cả bản của agent() lẫn bản của nhóm.
   const once = (await run(fakePaseo({ waitForFinish: () => ({ status: 'idle', lastMessage: null }) }), `
     return { status: "done", out: await parallel([() => agent("p", { label: "L", ...${workflowSelection} })]) };
   `)).value;
-  assert.equal(once.failedSteps.length, 1);
+  // Quyết định A: thunk trả null luôn tự ghi một bản, nên có thể trùng với bản của agent() nhưng không bao giờ mất.
+  assert.deepEqual(once.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, '')), ['L', 'parallel[0]']);
 });
 
 test('runner: overlapping groups keep one record per null, toJSON undefined stays null, group phase is captured at start', async () => {
@@ -3918,4 +3920,27 @@ test('runner: pipeline captures the item once, skips sparse holes like map, and 
     return { piped, calls, sparse: sparse.length, strict };
   `)).value;
   assert.deepEqual(value, { piped: [[1, 1]], calls: 0, sparse: 2, strict: [true] });
+});
+
+test('runner: every null of overlapping and nested groups has its own record, with no cap', async () => {
+  const nulls = (await run(fakePaseo({ waitForFinish: () => ({ status: 'idle', lastMessage: null }) }), `
+    const [a, b] = await Promise.all([
+      parallel([async () => { await null; return agent("x", { label: "A", ...${workflowSelection} }); }, async () => 1]),
+      pipeline([1, 2], async (n) => { await null; await null; return n === 1 ? null : n; }),
+    ]);
+    const nested = await parallel([async () => (await parallel([() => agent("y", { label: "inner", ...${workflowSelection} })]))[0]]);
+    const many = await parallel(Array.from({ length: 120 }, () => () => null));
+    return { status: "done", a, b, nested, many: many.length };
+  `)).value;
+  const steps = nulls.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, ''));
+  const count = (name) => steps.filter((step) => step === name).length;
+  // a[0] null: agent A + parallel[0]; b[0] null: pipeline[0]; nested: inner + parallel[0] trong + parallel[0] ngoài;
+  // many: 120 thunk null nên 120 bản parallel[0..119], không bị cắt ở 50 (tổng 3 + 120 bản parallel[i]).
+  assert.equal(count('A'), 1);
+  assert.equal(count('inner'), 1);
+  assert.equal(count('pipeline[0]'), 1);
+  assert.equal(count('parallel[0]'), 4);
+  assert.equal(steps.filter((step) => /^parallel\[\d+\]$/.test(step)).length, 3 + 120);
+  assert.equal(nulls.many, 120);
+  assert.equal(nulls.status, 'partial');
 });

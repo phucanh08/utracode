@@ -61,7 +61,7 @@ function executeSandbox(
   agent: (request: unknown) => Promise<string | object | null>,
   spent: () => number,
   log: (text: string) => void,
-  onFailedSteps: (steps: string[]) => void = () => {},
+  onFailedSteps: (steps: string[], total: number) => void = () => {},
 ): Promise<Outcome> {
   return new Promise((resolve) => {
     let child: ChildProcess | undefined;
@@ -120,10 +120,11 @@ function executeSandbox(
             finish({ error: "Kết quả workflow không phải JSON hợp lệ." });
           }
         } else if (message.op === "failed_steps" && "steps" in message && Array.isArray(message.steps)) {
-          onFailedSteps(message.steps.slice(0, 50).flatMap((entry: unknown) => {
+          const total = "total" in message && typeof message.total === "number" ? message.total : message.steps.length;
+          onFailedSteps(message.steps.flatMap((entry: unknown) => {
             const { step, reason } = (entry ?? {}) as { step?: unknown; reason?: unknown };
             return typeof step === "string" ? [`${clip(step, 120)}: ${typeof reason === "string" ? clip(reason, 200) : "lỗi"}`] : [];
-          }));
+          }), total);
         } else if (message.op === "error" && "error" in message && typeof message.error === "string") {
           finish({ error: clip(message.error, 1600) });
         } else if ((message.op === "log" || message.op === "phase") && "text" in message && typeof message.text === "string") {
@@ -178,13 +179,14 @@ export async function runWorkflow(options: RunOptions) {
   let savings = { cached: 0, saved: 0 };
   let outcome: Outcome;
   let failedSteps: string[] = [];
+  let failedTotal = 0;
   try {
     const pool = createAgentPool({ ...options, maxTokens, signal, deadline: Date.now() + timeoutMs, log });
     // Script biết provider nào còn bật để quyết định có kiểm "hai provider phải khác nhau" hay không.
     const disabled = await Promise.resolve(options.disabledProviders?.()).catch(() => []) ?? [];
     outcome = await executeSandbox(
       { ...options, maxTokens, enabledProviders: enabledProviders(disabled) }, signal, () => stopMessage, pool.request, () => pool.stats().spent, log,
-      (steps) => { failedSteps = steps; },
+      (steps, total) => { failedSteps = steps; failedTotal = total; },
     );
     stop.abort();
     await pool.drain();
@@ -225,7 +227,7 @@ export async function runWorkflow(options: RunOptions) {
         : `${header} đã hoàn thành.\nKết quả ${result}`;
     await notifyAgent(paseo, callerId, [
       summary,
-      ...(failedSteps.length ? [`CÓ BƯỚC LỖI (${failedSteps.length}), kết quả có thể dở: ${failedSteps.join("; ")}`] : []),
+      ...(failedSteps.length ? [`CÓ BƯỚC LỖI (${failedTotal}), kết quả có thể dở: ${failedSteps.slice(0, 20).join("; ")}${failedTotal > 20 ? `; … (đủ ${failedTotal} bản ghi trong failedSteps của kết quả nếu là object)` : ""}`] : []),
       `Đã chạy ${stats.created} agent và dùng ${stats.spent} token.`,
       ...(options.cache ? [`${savings.cached} bước dùng cache, tiết kiệm ${savings.saved} token.`] : []),
       ...[...logs].map((entry) => `- ${entry}`),
