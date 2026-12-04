@@ -1,7 +1,8 @@
 export const meta = {
   name: "Review và kiểm chứng diff",
-  description: "Review diff rồi kiểm chứng các finding trong một batch bằng provider khác.",
+  description: "Review các commit của nhánh so với base (mặc định main) rồi kiểm chứng finding trong một batch bằng provider khác.",
   phases: [
+    { title: "Kiểm tra phạm vi", detail: "Chỉ chạy khi không truyền args.scope" },
     { title: "Review diff" },
     { title: "Kiểm chứng finding" },
   ],
@@ -37,7 +38,15 @@ const verdictsSchema = object({
   },
 });
 
-const scope = args?.scope ?? "Diff hiện tại trong workspace, gồm cả staged và unstaged.";
+const scopeSchema = object({
+  ok: { type: "boolean" },
+  base: string,
+  mergeBase: string,
+  head: string,
+  commits: { type: "array", items: string },
+  files: { type: "array", items: string },
+  reason: string,
+});
 const reviewer = args?.reviewer;
 const verifier = args?.verifier;
 const explicitProvider = (selection) => {
@@ -48,6 +57,34 @@ const reviewerProvider = explicitProvider(reviewer);
 if (reviewerProvider && reviewerProvider === explicitProvider(verifier)) {
   throw new Error("Chọn provider khác reviewer cho verifier.");
 }
+
+// Mặc định review theo commit: git diff --merge-base <base> + git log <base>..HEAD, không đọc working tree.
+// Sandbox không chạy shell, nên một agent rẻ kiểm tra base, diff rỗng và ghim SHA trước khi gọi reviewer.
+let scope = args?.scope;
+if (scope === undefined) {
+  const base = args?.base ?? "main";
+  if (typeof base !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._\/@^~-]*$/.test(base) || base.includes("..")) {
+    throw new Error("args.base phải là tên nhánh, tag hoặc SHA hợp lệ.");
+  }
+  phase("Kiểm tra phạm vi");
+  const check = await agent(
+    `Chỉ đọc, không sửa tệp. Kiểm tra phạm vi review theo commit so với base "${base}" bằng git:\n` +
+    `1. git rev-parse --verify "${base}^{commit}" — không resolve được thì ok=false, nêu lý do.\n` +
+    `2. git merge-base "${base}" HEAD — không có thì ok=false.\n` +
+    `3. git diff --merge-base "${base}" --name-only và git log --oneline "${base}..HEAD". Diff rỗng (không có tệp đổi) thì ok=false, reason nói rõ không có gì để review.\n` +
+    `Bỏ qua working tree và thay đổi chưa commit. Trả ok, base (đúng "${base}"), mergeBase (SHA đầy đủ), head (SHA đầy đủ của HEAD), commits (mỗi phần tử "<sha ngắn> <tiêu đề>", cũ → mới), files (đường dẫn tệp đổi) và reason (rỗng khi ok=true).`,
+    { agentType: "explorer", label: "Kiểm tra phạm vi", phase: "Kiểm tra phạm vi", schema: scopeSchema },
+  );
+  if (!check) return { status: "no_review", base, reason: "Không kiểm tra được phạm vi commit (bước kiểm tra lỗi hoặc không trả đúng schema)." };
+  if (!check.ok || !check.commits.length || !check.files.length) {
+    return { status: "no_review", base, reason: check.reason || "Diff rỗng: không có commit hoặc tệp nào để review." };
+  }
+  scope = `Review theo commit, không đọc working tree và thay đổi chưa commit. HEAD đã ghim: ${check.head}; merge-base với ${check.base}: ${check.mergeBase}.\n` +
+    `Xem diff bằng: git diff --merge-base ${check.base} ${check.head}. Xem tệp tại commit bằng: git show ${check.head}:<đường dẫn>.\n` +
+    `Commit (${check.base}..${check.head}):\n${check.commits.map((commit) => `- ${commit}`).join("\n")}\n` +
+    `Tệp đổi:\n${check.files.map((file) => `- ${file}`).join("\n")}`;
+}
+
 phase("Review diff");
 const reviewResult = await agent(
   `Rà soát phạm vi sau và trả findings có ID duy nhất. Workflow sẽ giao batch cho verifier sau bước này.\n${scope}`,

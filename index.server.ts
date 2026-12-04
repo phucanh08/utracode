@@ -14,7 +14,7 @@ import { clearPendingMessages, findMessageReceipts, notifyAgent, pendingMessageI
 import { createWorkerModelResolver, isModelLimitError } from "./server/worker-model.ts";
 import { markInterruptedRuns, pruneRuns } from "./server/workflow/run-store.ts";
 import { canRunWorkflow, defineReadWorkflowResultTool, defineRunWorkflowTool, type WorkflowRunState } from "./server/workflow/tool.ts";
-import { agentProfiles, delegationInstructions, maxWorkerDepth, modeIds, teamInstructions, withToolRestrictions, worker, workerDepthKey, workerHandoff, workerSelection, workerSystemPrompt, workerToolName, workflowMaker } from "./shared/profiles.ts";
+import { agentProfiles, delegationInstructions, maxWorkerDepth, modeIds, readAgentReferenceToolName, teamInstructions, withToolRestrictions, worker, workerDepthKey, workerHandoff, workerSelection, workerSystemPrompt, withReferenceList, workerToolName, workflowMaker } from "./shared/profiles.ts";
 import { legacySystemPrompts } from "./shared/legacy-prompts.ts";
 
 const workflowMakerKey = "utracode.workflowMaker";
@@ -35,6 +35,7 @@ const mainInstructions = `Bạn là Main, điều phối công việc của Utra
 2. Thu thập nhanh dữ kiện cần cho handoff, ví dụ nhánh, base và phạm vi diff. Tự chọn mặc định hợp lý. Chỉ hỏi người dùng khi thiếu thông tin làm thay đổi kết quả.
 3. Gọi ${workerToolName} với handoff gồm mục tiêu, phạm vi, bối cảnh, tiêu chí nghiệm thu và workflow đã chọn trong tham số workflow. ${workerToolName} dùng vai trò do workflow khai báo. Chỉ truyền provider, model và effort khi agent không có mặc định, hoặc khi người dùng yêu cầu model cụ thể.
 4. Báo ngắn cho người dùng Worker đang làm gì. Khi nhận tin nhắn [UtraCode] báo Worker hoàn thành, đọc kết quả, kiểm tra lại các điểm quan trọng rồi báo cáo bằng tiếng Việt. Nếu Worker chờ quyền, nêu đúng yêu cầu đang chờ.
+Khi tin [UtraCode] báo cần quyết định: (a) kết quả script có status "needs_decision" kèm questions, hỏi người dùng rồi chạy lại run_workflow với resumeFromRunId là run đó và args.decisions chứa câu trả lời; (b) Worker kết thúc lượt bằng khối [CẦN QUYẾT ĐỊNH], hỏi người dùng các câu trong khối rồi chuyển câu trả lời bằng send_agent_prompt tới Worker đó. Không tự quyết thay người dùng.
 Tự trả lời trực tiếp khi người dùng chỉ hỏi đáp, trao đổi ngắn, hoặc yêu cầu Main tự làm. Khi người dùng chỉ yêu cầu tìm hoặc chọn workflow, chỉ dùng ${workflowMakerToolName}. Khi WorkFlow Maker chưa trả kết quả, kiểm tra trạng thái và quyền đang chờ của agent đó. Nếu WorkFlow Maker hỏi lại, trả lời nếu đã có thông tin, hoặc hỏi người dùng.
 
 ${workerSelection}`;
@@ -197,7 +198,11 @@ function createNotificationWatchers(signal: AbortSignal, resolveWorkerModel: Ret
                   } else if (failed.length) {
                     message = `chưa nhận được kết quả workflow do lỗi gửi tin (run ${failed.join(", ")}).`;
                   } else {
-                    message = `đã hoàn thành. Đọc kết quả dưới đây, kiểm tra lại rồi báo cho người dùng.\n\n${text ?? "(Không có tin nhắn cuối.)"}`;
+                    // Quy ước D2: Worker dừng với khối [CẦN QUYẾT ĐỊNH] thì Main hỏi người dùng rồi chuyển câu trả lời.
+                    const decision = text?.includes("[CẦN QUYẾT ĐỊNH]")
+                      ? `đã hoàn thành lượt này nhưng CẦN QUYẾT ĐỊNH của người dùng. Hỏi người dùng các câu trong khối [CẦN QUYẾT ĐỊNH] rồi chuyển câu trả lời cho Worker này bằng send_agent_prompt. Chưa báo là xong.`
+                      : undefined;
+                    message = `${decision ?? "đã hoàn thành. Đọc kết quả dưới đây, kiểm tra lại rồi báo cho người dùng."}\n\n${text ?? "(Không có tin nhắn cuối.)"}`;
                   }
                 }
               }
@@ -397,6 +402,32 @@ async function readWorkflowMetadata(cwd: string, workflow: string) {
   }
 }
 
+const defineReadAgentReferenceTool = (library: Library) => defineAgentTool({
+  name: readAgentReferenceToolName,
+  description: "Đọc tệp trong thư mục references/ của một agent UtraCode (repo, rồi bản tuỳ chỉnh trên host, rồi bản đi kèm). Bỏ path để liệt kê tệp.",
+  input: z.object({
+    agent: z.string().trim().min(1).describe("ID agent, ví dụ bug-fixer."),
+    path: z.string().trim().min(1).optional().describe("Đường dẫn tương đối trong references/. Bỏ trống để liệt kê."),
+  }),
+  async execute({ agent: id, path }, { agent }) {
+    try {
+      if (path === undefined) {
+        const found = await library.agents.references(id, agent.cwd);
+        if (!found) return { isError: true, text: `Agent "${id}" không có references.` };
+        return { text: [`References của ${id} (${found.source}):`, ...found.files.map((file) => `- ${file}`)].join("\n") };
+      }
+      const found = await library.agents.readReference(id, path, agent.cwd);
+      if (!found) {
+        const files = (await library.agents.references(id, agent.cwd))?.files;
+        return { isError: true, text: files ? `Không có tệp "${path}" trong references của ${id}. Có: ${files.join(", ")}.` : `Agent "${id}" không có references.` };
+      }
+      return { text: found.text };
+    } catch (error) {
+      return { isError: true, text: `Không đọc được references. ${(error as Error).message}` };
+    }
+  },
+});
+
 const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: ReturnType<typeof createWorkerModelResolver>, library: Library) => defineAgentTool({
   name: workerToolName,
   description: "Giao một task hoặc một phần việc độc lập cho Worker con trong workspace hiện tại.",
@@ -466,7 +497,14 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
         return { isError: true, text: `Không dựng được context fork. ${(error as Error).message}` };
       }
     }
-    const systemPrompt = workerSystemPrompt(profile ?? worker);
+    let systemPrompt = workerSystemPrompt(profile ?? worker);
+    if (profile) {
+      try {
+        systemPrompt = withReferenceList(systemPrompt, profile.id, (await library.agents.references(profile.id, agent.cwd))?.files ?? []);
+      } catch (error) {
+        return { isError: true, text: `Không đọc được references của agent "${profile.id}". ${(error as Error).message}` };
+      }
+    }
     const label = profile ? title : `${title} · ${launch.config.model.replace(/^claude-/, "")}`;
     let prompt = handoff.prompt;
     if (handoff.team?.length && profile && profile.id === handoff.agentId) {
@@ -503,6 +541,7 @@ export default function contribute(server: PluginServerContext) {
   const createWorkflowMaker = defineWorkflowMakerTool(notifyParentWhenDone, resolveWorkerModel, library);
   const createWorker = defineWorkerTool(notifyParentWhenDone, resolveWorkerModel, library);
   const readWorkflow = defineReadWorkflowTool(library);
+  const readAgentReference = defineReadAgentReferenceTool(library);
   const runsReady = markInterruptedRuns().then(() => pruneRuns()).then(() => {}).catch((error) => {
     console.error("[UtraCode] Không dọn được run workflow lúc khởi động.", error);
   });
@@ -571,7 +610,7 @@ export default function contribute(server: PluginServerContext) {
     restore(paseo);
     if (request.purpose !== "interactive") return;
 
-    const tools = [...request.tools, readWorkflow];
+    const tools = [...request.tools, readWorkflow, readAgentReference];
     if (request.workspaceId && canRunWorkflow(request.metadata)) tools.push(runWorkflow, readWorkflowResult);
     const depth = request.metadata[workerDepthKey];
     if (request.metadata[workflowMakerKey] === true) return { ...request, tools };

@@ -35,6 +35,15 @@ Khi nạp workflow hoặc agent, plugin ưu tiên theo thứ tự repo, bản tu
 - `run_workflow` với `name` tìm script trong repo, rồi tới host và bản đi kèm. Tham chiếu `utracode:<name>` bỏ qua repo. `agentType` trong script theo cùng thứ tự với `agent`.
 - `read_workflow` và danh mục gửi cho WorkFlow Maker gồm cả workflow tuỳ chỉnh trên host. Nếu `workflow-maker` có bản tuỳ chỉnh, `create_workflow_maker` dùng bản đó.
 
+### References của agent
+
+Agent có thể kèm thư mục `references/` (ví dụ `workflow-maker/references/`, kể cả thư mục con tới 3 cấp, tối đa 100 tệp). Nội dung không được nhúng vào system prompt. `create_worker` chỉ chèn **danh sách tên tệp** kèm hướng dẫn gọi tool `read_agent_reference` (tham số `agent`, `path`; bỏ `path` để liệt kê), đăng ký cạnh `read_workflow`. Thứ tự tra cứu như `AGENT.md`: `.utracode/agents/<id>/references/` trong repo, rồi `plugin-data/utracode/agents/<id>/references/` trên host, rồi bản đi kèm. Lớp đầu tiên có tệp thắng trọn gói, nên danh sách và nội dung luôn cùng một lớp. Giữ giới hạn 128 KiB mỗi tệp, từ chối liên kết tượng trưng và đường dẫn thoát khỏi `references/`. Bản đi kèm do `scripts/sync-agents.mjs` đóng gói vào `server/agent-references.generated.ts`. Settings chưa có UI cho references.
+
+### Cần quyết định của người dùng
+
+- Script bắt buộc người dùng quyết định thì `return { status: "needs_decision", questions: [...] }` và kết thúc. Tin `[UtraCode]` báo hoàn thành ghi rõ "CẦN QUYẾT ĐỊNH". Main hỏi người dùng rồi chạy lại `run_workflow` với `resumeFromRunId` và `args.decisions`; các bước đã xong dùng cache (xem Resume).
+- Worker cần quyết định giữa chừng thì kết thúc lượt bằng khối `[CẦN QUYẾT ĐỊNH]` (câu hỏi và các lựa chọn). Tin báo hoàn thành của Worker được làm nổi bật; Main hỏi người dùng rồi chuyển câu trả lời bằng `send_agent_prompt`.
+
 Một bản tuỳ chỉnh hoặc bản trong repo bị lỗi định dạng được đánh dấu **Lỗi** trong danh sách. Công cụ dùng tới mục đó trả lỗi thay vì âm thầm quay về bản mặc định. Bản lỗi ở lớp bị che khuất không ảnh hưởng tới lớp đang có hiệu lực. Workflow trên host có agent lead đã bị xoá cũng trả lỗi khi dùng với `create_worker`, trừ khi truyền `agent`. Tệp Markdown không có YAML metadata trong `.utracode/workflows/` của repo được bỏ qua.
 
 Plugin yêu cầu Paseo 0.18.2 trở lên và hỗ trợ điều phối với Codex hoặc Claude. Số tầng được lưu trong metadata của Worker và được kiểm tra khi dùng `create_worker`. Các agent Paseo thông thường không có metadata tầng.
@@ -82,7 +91,7 @@ Main và Worker tầng 1 dùng `run_workflow` khi có script workflow phù hợp
 
 Đặt `export const meta = { name, description, phases: [{ title, detail }] }` ở đầu script. `detail` là tùy chọn. Script hỗ trợ `await` và `return` ở cấp cao nhất, cùng các hàm `agent(prompt, { provider, model, effort, label, phase, schema, agentType, timeoutMs })`, `parallel(thunks)`, `pipeline(items, ...stages)`, `phase(title)`, `log(msg)`, `budget.spent()` và `budget.remaining()`. `agent()` dùng provider, model và effort mặc định của `agentType`; truyền `provider`, `model`, `effort` để ghi đè, hoặc ghi `model` theo dạng `provider/model`. Khi agent không có mặc định mà thiếu cấu hình, hoặc cấu hình sai, bước agent trả `null` và ghi hướng dẫn vào log của kết quả run. Mỗi item đi qua các stage của `pipeline` ở tốc độ riêng. Một stage nhận `(prev, item, index)` với `prev` ban đầu là item. Lỗi của một item hay một thunk cho kết quả `null`.
 
-Mỗi run có tối đa 4 agent đồng thời, 50 lượt khởi tạo agent và mặc định 2 triệu token. Ngân sách được kiểm tra theo mức dùng của các lượt đã kết thúc. Một run tối đa 30 phút và mỗi agent mặc định có tối đa 10 phút. Với `utracode:review-verify`, có thể truyền `args.reviewer` và `args.verifier` với `provider`, `model` và `effort` để ghi đè mặc định của từng bên. Hai provider hiệu lực phải khác nhau. Dùng `args.scope` để chỉ rõ phạm vi diff nếu cần. Workflow chuyển cả batch finding từ Medium trở lên sang verifier.
+Mỗi run có tối đa 4 agent đồng thời, 50 lượt khởi tạo agent và mặc định 2 triệu token. Ngân sách được kiểm tra theo mức dùng của các lượt đã kết thúc. Một run tối đa 30 phút và mỗi agent mặc định có tối đa 10 phút. Với `utracode:review-verify`, có thể truyền `args.reviewer` và `args.verifier` với `provider`, `model` và `effort` để ghi đè mặc định của từng bên. Hai provider hiệu lực phải khác nhau. `utracode:review-verify` mặc định review theo commit: `git diff --merge-base <base>` cộng `git log <base>..HEAD`, với `args.base` mặc định `main`, không đọc working tree. Vì sandbox không chạy shell, một bước `agent()` rẻ (`explorer`) chạy trước, kiểm tra base resolve được và diff không rỗng, rồi ghim SHA của HEAD và merge-base cho reviewer và verifier. Nếu base sai hoặc diff rỗng, script trả `{ status: "no_review", base, reason }` và không gọi reviewer. `args.scope` ghi đè phạm vi và bỏ qua bước kiểm tra. Workflow chuyển cả batch finding từ Medium trở lên sang verifier.
 
 ### Lưu run và dọn dẹp
 

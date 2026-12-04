@@ -369,3 +369,83 @@ test('agents: saving an AGENT.md with conflicting model and provider preserves t
   );
   assert.equal(await readFile(path, 'utf8'), existing);
 });
+
+async function writeReference(root, id, path, text) {
+  const file = join(root, 'agents', id, 'references', path);
+  await mkdir(join(file, '..'), { recursive: true });
+  await writeFile(file, text);
+}
+
+test('agent references: bundled, host and repo layers are read in that precedence order', async (t) => {
+  const { library: { agents }, dataDir, cwd } = await fixture(t);
+  const bundledTemplate = await readFile(
+    new URL('../.utracode/agents/workflow-maker/references/workflow-template.md', import.meta.url), 'utf8');
+
+  // Bản đi kèm (đóng gói bởi sync-agents).
+  const bundled = await agents.references('workflow-maker', cwd);
+  assert.deepEqual(bundled, { source: 'bundled', files: ['workflow-template.md'] });
+  assert.equal((await agents.readReference('workflow-maker', 'workflow-template.md', cwd)).text, bundledTemplate);
+  assert.equal(await agents.references('explorer', cwd), undefined);
+  assert.equal(await agents.readReference('explorer', 'x.md', cwd), undefined);
+
+  // Bản tuỳ chỉnh trên host che bản đi kèm, gồm cả thư mục con.
+  await writeReference(dataDir, 'workflow-maker', 'host.md', 'từ host');
+  await writeReference(dataDir, 'workflow-maker', 'sub/deep.md', 'sâu');
+  assert.deepEqual(await agents.references('workflow-maker', cwd), { source: 'custom', files: ['host.md', 'sub/deep.md'] });
+  assert.equal((await agents.readReference('workflow-maker', 'sub/deep.md', cwd)).text, 'sâu');
+  assert.equal(await agents.readReference('workflow-maker', 'workflow-template.md', cwd), undefined);
+
+  // Repo thắng host. Agent chỉ có references ở host vẫn đọc được khi repo không có.
+  await writeReference(join(cwd, '.utracode'), 'workflow-maker', 'repo.md', 'từ repo');
+  assert.deepEqual(await agents.references('workflow-maker', cwd), { source: 'repo', files: ['repo.md'] });
+  assert.equal((await agents.readReference('workflow-maker', 'repo.md', cwd)).text, 'từ repo');
+  assert.equal((await agents.references('workflow-maker', join(cwd, 'other')))?.source, 'custom');
+
+  // Agent của repo hoàn toàn mới, không có bản đi kèm.
+  await writeRepoAgent(cwd, 'repo-only', 'auto');
+  await writeReference(join(cwd, '.utracode'), 'repo-only', 'guide.md', 'hướng dẫn');
+  assert.deepEqual((await agents.readReference('repo-only', 'guide.md', cwd)).source, 'repo');
+});
+
+test('agent references: traversal, absolute paths, bad ids and symlinks are rejected', async (t) => {
+  const { library: { agents }, directory, cwd } = await fixture(t);
+  const repoRoot = join(cwd, '.utracode');
+  await writeRepoAgent(cwd, 'sec', 'auto');
+  await writeFile(join(directory, 'secret.txt'), 'bí mật');
+  await writeFile(join(repoRoot, 'agents', 'sec', 'AGENT.md.bak'), 'ngoài references');
+  await writeReference(repoRoot, 'sec', 'ok.md', 'ổn');
+
+  for (const path of ['../AGENT.md', '../../sec/AGENT.md', 'a/../../AGENT.md', '/etc/passwd', './ok.md', 'sub//ok.md', 'ok.md/', '', 'a\\..\\b', 'ok\u0000.md']) {
+    await assert.rejects(agents.readReference('sec', path, cwd), /không hợp lệ/, JSON.stringify(path));
+  }
+  await assert.rejects(agents.references('../sec', cwd), /ID agent không hợp lệ/);
+  await assert.rejects(agents.references('references', cwd), /ID agent không hợp lệ/);
+  await assert.rejects(agents.readReference('worker', 'x.md', cwd), /ID agent không hợp lệ/);
+
+  // Liên kết tượng trưng tới tệp: bị chặn khi đọc và không xuất hiện trong danh sách.
+  const references = join(repoRoot, 'agents', 'sec', 'references');
+  await symlink(join(directory, 'secret.txt'), join(references, 'link.md'));
+  await assert.rejects(agents.readReference('sec', 'link.md', cwd), /liên kết tượng trưng/);
+  assert.deepEqual((await agents.references('sec', cwd)).files, ['ok.md']);
+
+  // Liên kết tới thư mục nằm ngoài, và thư mục references/ chính nó là liên kết.
+  await mkdir(join(directory, 'outside'));
+  await writeFile(join(directory, 'outside', 'x.md'), 'ngoài');
+  await symlink(join(directory, 'outside'), join(references, 'dir'));
+  await assert.rejects(agents.readReference('sec', 'dir/x.md', cwd), /liên kết tượng trưng/);
+  assert.deepEqual((await agents.references('sec', cwd)).files, ['ok.md']);
+
+  await writeRepoAgent(cwd, 'linked', 'auto');
+  await symlink(join(directory, 'outside'), join(repoRoot, 'agents', 'linked', 'references'));
+  await assert.rejects(agents.references('linked', cwd), /liên kết tượng trưng/);
+  await assert.rejects(agents.readReference('linked', 'x.md', cwd), /liên kết tượng trưng/);
+});
+
+test('agent references: files over 128 KiB are rejected', async (t) => {
+  const { library: { agents }, cwd } = await fixture(t);
+  await writeRepoAgent(cwd, 'big', 'auto');
+  await writeReference(join(cwd, '.utracode'), 'big', 'small.md', 'x'.repeat(maxFileBytes));
+  await writeReference(join(cwd, '.utracode'), 'big', 'large.md', 'x'.repeat(maxFileBytes + 1));
+  assert.equal((await agents.readReference('big', 'small.md', cwd)).text.length, maxFileBytes);
+  await assert.rejects(agents.readReference('big', 'large.md', cwd), /vượt giới hạn 128 KiB/);
+});

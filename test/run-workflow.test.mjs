@@ -1031,7 +1031,7 @@ test('bundled review-verify uses separate selections for review and verification
   });
   const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
   const result = await run(fake, '', {
-    workflow, args: { reviewer: claudeSelection, verifier: codexSelection },
+    workflow, args: { scope: 'Phạm vi cố định', reviewer: claudeSelection, verifier: codexSelection },
   });
 
   assert.deepEqual(result, {
@@ -1047,11 +1047,80 @@ test('bundled review-verify uses separate selections for review and verification
   assert.equal(verifier.config.systemPrompt, launched(agentProfiles.verifier, 'codex'));
   assert.ok(verifier.prompt.includes(JSON.stringify(finding)));
 
-  const defaults = await run(fake, '', { workflow, args: {} });
+  const defaults = await run(fake, '', { workflow, args: { scope: 'Phạm vi cố định' } });
   assert.deepEqual(defaults, result);
   assert.deepEqual(fake.children.slice(2).map(({ request: { config } }) => [config.provider, config.thinkingOptionId]), [
     ['claude/claude-opus-5-5', 'high'], ['codex/gpt-6.2-sol', 'medium'],
   ]);
+});
+
+const scopeOk = {
+  ok: true, base: 'main', mergeBase: 'a'.repeat(40), head: 'b'.repeat(40),
+  commits: ['abc1234 feat: thêm tool', 'def5678 fix: sửa lỗi'], files: ['server/a.ts', 'test/a.test.mjs'], reason: '',
+};
+const reviewFinding = { id: 'F1', severity: 'High', location: 'server/a.ts', issue: 'Issue', evidence: 'Diff' };
+function reviewVerifyFake(check) {
+  return fakePaseo({
+    waitForFinish({ title }) {
+      const response = title === 'Kiểm tra phạm vi' ? check
+        : title === 'Review diff' ? { findings: [reviewFinding] }
+        : { verdicts: [{ id: 'F1', verdict: 'confirmed', evidence: 'Test' }] };
+      return { status: 'idle', lastMessage: JSON.stringify(response) };
+    },
+  });
+}
+
+test('review-verify defaults to commits against main: a cheap check pins SHAs and reviewer and verifier read that range', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  for (const [args, base] of [[{}, 'main'], [{ base: 'origin/develop' }, 'origin/develop']]) {
+    const fake = reviewVerifyFake({ ...scopeOk, base });
+    const result = await run(fake, '', { workflow, args });
+    assert.equal(result.value.findings.length, 1);
+    assert.deepEqual(fake.children.map(({ request }) => request.title), ['Kiểm tra phạm vi', 'Review diff', 'Kiểm chứng batch']);
+    const [check, reviewer, verifier] = fake.children.map(({ request }) => request);
+    assert.match(check.prompt, new RegExp(`git merge-base "${base}" HEAD`));
+    assert.match(check.prompt, new RegExp(`git diff --merge-base "${base}"`));
+    assert.match(check.prompt, new RegExp(`"${base}\\.\\.HEAD"`));
+    assert.match(check.config.provider, /^claude\/claude-haiku/);
+    for (const { prompt } of [reviewer, verifier]) {
+      assert.ok(prompt.includes(`git diff --merge-base ${base} ${scopeOk.head}`), prompt);
+      assert.ok(prompt.includes(scopeOk.mergeBase));
+      assert.ok(prompt.includes('abc1234 feat: thêm tool') && prompt.includes('server/a.ts'));
+      assert.match(prompt, /không đọc working tree/);
+    }
+  }
+});
+
+test('review-verify stops before the reviewer when the base is wrong, the diff is empty or the check fails', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  for (const [name, check, reason] of [
+    ['unknown base', { ...scopeOk, ok: false, commits: [], files: [], reason: 'Base "nope" không resolve được.' }, /nope/],
+    ['empty diff', { ...scopeOk, ok: true, commits: [], files: [], reason: '' }, /Diff rỗng/],
+    ['no files', { ...scopeOk, ok: true, files: [], reason: '' }, /Diff rỗng/],
+    ['invalid check output', { ok: true }, /Không kiểm tra được phạm vi/],
+  ]) {
+    const fake = reviewVerifyFake(check);
+    const result = await run(fake, '', { workflow, args: { base: 'nope' } });
+    assert.equal(result.value.status, 'no_review', name);
+    assert.equal(result.value.base, 'nope');
+    assert.match(result.value.reason, reason, name);
+    assert.equal(result.value.findings, undefined);
+    assert.ok(fake.children.every(({ request }) => request.title === 'Kiểm tra phạm vi'), name);
+  }
+  const fake = reviewVerifyFake(scopeOk);
+  for (const base of ['--output=/tmp/x', 'a..b', 'x; rm -rf /', 5]) {
+    const result = await run(fake, '', { workflow, args: { base } });
+    assert.match(result.error, /args\.base/);
+  }
+  assert.equal(fake.children.length, 0);
+});
+
+test('args.scope overrides the commit check', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  const fake = reviewVerifyFake(scopeOk);
+  await run(fake, '', { workflow, args: { scope: 'Chỉ tệp x.js' } });
+  assert.deepEqual(fake.children.map(({ request }) => request.title), ['Review diff', 'Kiểm chứng batch']);
+  assert.ok(fake.children[0].request.prompt.includes('Chỉ tệp x.js'));
 });
 
 test('create_worker uses specialist defaults and accepts partial overrides', async (t) => {
@@ -1489,7 +1558,7 @@ test('bundled review-verify avoids the reviewer provider: switches providers, el
           return { status: 'idle', lastMessage: JSON.stringify({ verdicts: [{ id: 'F1', verdict: 'confirmed', evidence: 'Đã kiểm chứng' }] }) };
         },
       });
-      const result = await run(fake, '', { workflow, args, resolveAgent });
+      const result = await run(fake, '', { workflow, args: { scope: 'Phạm vi cố định', ...args }, resolveAgent });
 
       assert.deepEqual(fake.children.map(({ request }) => request.config.provider), launches);
       const expected = value ?? { findings: [confirmed], refuted: 0 };
@@ -1913,4 +1982,94 @@ test('hook still recognises workflow-maker prompts in the legacy (parse-time) an
     assert.ok(result && Object.values(result.metadata).includes(true), prompt);
   }
   assert.equal(await create(`${workflowMaker.systemPrompt}\n\nKhác.`), undefined);
+});
+
+test('read_agent_reference lists, reads and refuses escapes; create_worker prompt lists file names but not contents', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'utracode-reference-tool-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const agentDir = join(cwd, '.utracode', 'agents', 'ref-agent');
+  await mkdir(join(agentDir, 'references', 'sub'), { recursive: true });
+  await writeFile(join(agentDir, 'AGENT.md'), '---\nname: ref-agent\ndescription: Có references\nmode: auto\n---\n\nPrompt gốc.\n');
+  await writeFile(join(agentDir, 'references', 'checklist.md'), 'NỘI DUNG BÍ MẬT CHECKLIST');
+  await writeFile(join(agentDir, 'references', 'sub', 'deep.md'), 'sâu');
+  await writeFile(join(cwd, 'outside.txt'), 'ngoài');
+
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo({ models: workerModels });
+  const main = { id: 'main', workspaceId, cwd, metadata: {} };
+  const call = (name, input, agent = main) => execute(hooks, fake, agent, name, input);
+
+  const listed = await call('read_agent_reference', { agent: 'ref-agent' });
+  assert.ok(!listed.isError, listed.text);
+  assert.match(listed.text, /^- checklist\.md$/m);
+  assert.match(listed.text, /^- sub\/deep\.md$/m);
+  assert.equal((await call('read_agent_reference', { agent: 'ref-agent', path: 'sub/deep.md' })).text, 'sâu');
+  // Worker tầng 2 cũng có tool.
+  assert.equal((await call('read_agent_reference', { agent: 'ref-agent', path: 'checklist.md' }, { ...main, metadata: { [workerDepthKey]: 2 } })).text, 'NỘI DUNG BÍ MẬT CHECKLIST');
+  // Bản đi kèm của workflow-maker đọc được từ repo không có references.
+  const bundled = await call('read_agent_reference', { agent: 'workflow-maker', path: 'workflow-template.md' }, { ...main, cwd: tmpdir() });
+  assert.ok(!bundled.isError && bundled.text.includes('Kết luận và bàn giao'), bundled.text);
+
+  for (const path of ['../AGENT.md', '../../outside.txt', '/etc/passwd']) {
+    const result = await call('read_agent_reference', { agent: 'ref-agent', path });
+    assert.equal(result.isError, true, path);
+    assert.match(result.text, /không hợp lệ/);
+  }
+  const missing = await call('read_agent_reference', { agent: 'ref-agent', path: 'nope.md' });
+  assert.equal(missing.isError, true);
+  assert.match(missing.text, /checklist\.md/);
+  assert.equal((await call('read_agent_reference', { agent: 'explorer' })).isError, true);
+
+  const created = await call('create_worker', { ...workerInput, agent: 'ref-agent', provider: 'codex', model: 'gpt-6.2-sol', effort: 'low' });
+  assert.ok(!created.isError, created.text);
+  const { systemPrompt } = fake.children.at(-1).request.config;
+  assert.ok(systemPrompt.includes('read_agent_reference'));
+  assert.match(systemPrompt, /^- checklist\.md$/m);
+  assert.match(systemPrompt, /^- sub\/deep\.md$/m);
+  assert.ok(!systemPrompt.includes('NỘI DUNG BÍ MẬT CHECKLIST'));
+  // Agent không có references giữ nguyên prompt cũ.
+  await call('create_worker', { ...workerInput, agent: 'explorer' });
+  assert.ok(!fake.children.at(-1).request.config.systemPrompt.includes('read_agent_reference'));
+});
+
+test('a script returning needs_decision notifies Main to ask, and resume with args.decisions reuses cached steps', async (t) => {
+  const { fake, writeScript, start, completed } = await resumeFixture(t);
+  await writeScript(`
+    const analysis = await agent("phân tích", ${workflowSelection});
+    if (!args?.decisions) {
+      return { status: "needs_decision", questions: [{ id: "q1", question: "Dùng A hay B?", options: ["A", "B"] }] };
+    }
+    return { status: "done", analysis, applied: await agent("áp dụng " + args.decisions.q1, ${workflowSelection}) };
+  `);
+  const first = await completed(await start());
+  assert.equal(first.value.status, 'needs_decision');
+  assert.equal(first.value.questions[0].question, 'Dùng A hay B?');
+  assert.match(first.text, /CẦN QUYẾT ĐỊNH/);
+  assert.ok(first.text.includes(`resumeFromRunId "${first.id}"`) && first.text.includes('args.decisions'));
+  assert.equal(fake.children.length, 1);
+
+  const resumed = await completed(await start({ resumeFromRunId: first.id, args: { decisions: { q1: 'B' } } }));
+  assert.deepEqual(resumed.value, { status: 'done', analysis: 'phân tích', applied: 'áp dụng B' });
+  assert.doesNotMatch(resumed.text, /CẦN QUYẾT ĐỊNH/);
+  assert.match(resumed.text, /1 bước dùng cache/);
+  assert.deepEqual(fake.children.slice(1).map(({ request }) => request.prompt), ['áp dụng B']);
+});
+
+test('a Worker that ends with [CẦN QUYẾT ĐỊNH] is surfaced to Main as needing a decision, not as done', async (t) => {
+  assert.match(workerHandoff, /\[CẦN QUYẾT ĐỊNH\]/);
+  assert.match(workerHandoff, /send_agent_prompt/);
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const main = fake.register({ id: 'main', workspaceId, cwd: tmpdir(), status: 'idle', metadata: {} });
+  const created = await execute(hooks, fake, main.agent, 'create_worker', {
+    title: 'Worker', task: 'Làm việc.', agent: 'explorer', ...codexSelection,
+  });
+  assert.ok(!created.isError, created.text);
+  const child = fake.agents.get(fake.children[0].id);
+  append(child, 'turn-1', { type: 'assistant_message', text: '[CẦN QUYẾT ĐỊNH]\n1. Dùng A hay B? — lựa chọn: A) x B) y' });
+  setTurn(child, null);
+  const message = await until(() => messagesTo(fake, 'main', /CẦN QUYẾT ĐỊNH/)[0], 'decision notice to Main');
+  assert.match(message.text, /đã hoàn thành lượt này nhưng CẦN QUYẾT ĐỊNH/);
+  assert.match(message.text, /send_agent_prompt/);
+  assert.match(message.text, /Dùng A hay B\?/);
 });

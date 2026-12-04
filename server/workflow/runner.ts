@@ -35,6 +35,11 @@ export type RunOptions = {
 
 type Outcome = { value: unknown } | { error: string };
 
+// Quy ước D2: script cần người dùng quyết định thì trả { status: "needs_decision", questions: [...] }.
+export function needsDecision(value: unknown) {
+  return typeof value === "object" && value !== null && (value as { status?: unknown }).status === "needs_decision";
+}
+
 export function splitsPair(text: string, index: number) {
   const high = text.charCodeAt(index - 1);
   const low = text.charCodeAt(index);
@@ -197,7 +202,10 @@ export async function runWorkflow(options: RunOptions) {
     const header = `Workflow "${workflow.meta.name}" (run ${runId})`;
     const summary = "error" in outcome
       ? `${header} gặp lỗi.\n${outcome.error}`
-      : `${header} đã hoàn thành.\nKết quả ${result}`;
+      : needsDecision(outcome.value)
+        ? `${header} CẦN QUYẾT ĐỊNH của người dùng (status needs_decision).\nKết quả ${result}\n` +
+          `Hỏi người dùng các câu trong questions, rồi chạy lại run_workflow với resumeFromRunId "${runId}" và args.decisions chứa câu trả lời. Các bước đã xong dùng cache.`
+        : `${header} đã hoàn thành.\nKết quả ${result}`;
     await notifyAgent(paseo, callerId, [
       summary,
       `Đã chạy ${stats.created} agent và dùng ${stats.spent} token.`,

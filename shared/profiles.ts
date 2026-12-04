@@ -15,6 +15,17 @@ export const workerSelection = [
   "| Mạnh | Lỗi khó, kiến trúc | `codex/gpt-6.2-astra` (high), `claude/claude-opus-5-5` (high) |",
 ].join("\n");
 
+export const readAgentReferenceToolName = "read_agent_reference";
+
+// Chỉ liệt kê tên tệp. Nội dung được đọc khi cần qua công cụ, không nhúng vào prompt.
+export function withReferenceList(systemPrompt: string, agentId: string, files: readonly string[]) {
+  if (!files.length) return systemPrompt;
+  return [
+    systemPrompt,
+    `## Tài liệu tham khảo của agent\n\nAgent này có các tệp tham khảo dưới đây, chưa nạp sẵn. Khi cần, gọi \`${readAgentReferenceToolName}\` với \`agent\` là \`${agentId}\` và \`path\` là tên tệp. Bỏ \`path\` để liệt kê lại.\n${files.map((file) => `- ${file}`).join("\n")}`,
+  ].join("\n\n");
+}
+
 export const delegationInstructions =
   `Khi công việc có phần nhỏ độc lập, có thể dùng công cụ ${workerToolName} để tạo Worker con. Giao rõ mục tiêu, phạm vi và tiêu chí nghiệm thu. Truyền workflow qua tham số workflow khi Worker con cần áp dụng workflow đó. Worker đầu tiên là tầng 1. Worker tầng ${maxWorkerDepth} tự xử lý công việc được giao. Dùng công cụ này cho mọi lần chia việc để Paseo kiểm tra số tầng. Tổng hợp kết quả của Worker con và báo cáo bằng tiếng Việt.\n\n${workerSelection}`;
 
