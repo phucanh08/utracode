@@ -81,3 +81,20 @@ test('fork context: redact trước khi đưa vào context, trần 100 KiB và 8
   const big = selectRecentLines(['y'.repeat(50000)]).lines[0];
   assert.ok(Buffer.byteLength(big) <= 8 * 1024 + 8);
 });
+
+test('redact: giá trị JSON có dấu nháy escape được che hết, không còn phần đuôi', () => {
+  const out = redactSecrets('{"db_password": "abc\\"def-rest-of-secret", "x": 1} và \'api_key\': \'q\\\'tail-secret\'');
+  assert.ok(!out.includes('rest-of-secret') && !out.includes('tail-secret'), out);
+  assert.ok(out.includes('"x": 1'));
+});
+
+test('redact: thời gian tuyến tính trên chuỗi dài không có khoảng trắng', () => {
+  for (const unit of ['a', 'a_', 'a-b.']) {
+    const text = unit.repeat(Math.ceil(80_000 / unit.length));
+    const started = performance.now();
+    assert.equal(redactSecrets(text), text);
+    assert.ok(performance.now() - started < 500, `chậm trên ${unit}`);
+  }
+  // Token thật ở cuối chuỗi dài vẫn bị che.
+  assert.ok(redactSecrets('x'.repeat(50_000) + ' API_TOKEN=abcdef123').endsWith('API_TOKEN=[REDACTED:secret-field]'));
+});

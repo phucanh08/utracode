@@ -523,9 +523,14 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
     }
     const label = profile ? title : `${title} · ${launch.config.model.replace(/^claude-/, "")}`;
     let prompt = handoff.prompt;
-    if (handoff.team?.length && profile && profile.id === handoff.agentId) {
+    // Worker con không có công cụ create_worker (tầng cuối hoặc allowSubWorkers=false) không nhận roster và
+    // chỉ dẫn gọi member, tránh mâu thuẫn với câu "không tạo agent con" do hook thêm.
+    const childCanDelegate = parentDepth + 1 < maxWorkerDepth && allowSubWorkers !== false;
+    if (handoff.team?.length && profile && profile.id === handoff.agentId && childCanDelegate) {
       const roster = handoff.team.map(({ agent, role, when }) => `- \`${agent}\` — ${role}. Gọi khi ${when}.`);
       prompt = [prompt, "## Team", roster.join("\n"), teamInstructions].join("\n\n");
+    } else if (handoff.team?.length && profile && profile.id === handoff.agentId) {
+      prompt += "\n\nWorker này không có công cụ tạo Worker con: tự thực hiện các bước workflow, không điều phối member.";
     } else if (handoff.team?.length && explicitAgent) {
       prompt += "\n\nÁp dụng các bước workflow liên quan trực tiếp đến phần việc trong handoff. Việc điều phối team do lead phụ trách.";
     }

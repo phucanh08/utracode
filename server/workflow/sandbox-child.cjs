@@ -76,22 +76,43 @@ function installApi() {
     }
   };
   const agent = async (prompt, opts = {}) => {
+    // Chụp giai đoạn lúc bước bắt đầu: script có thể gọi phase() khác trong lúc chờ.
+    const startPhase = (opts && typeof opts === "object" && opts.phase) || currentPhase;
     const value = await callAgent(prompt, opts);
     if (value === null || value === undefined) {
-      recordFailure(stepName(prompt, opts) + (currentPhase ? ` (giai đoạn ${currentPhase})` : ""), "agent() trả null");
+      recordFailure(stepName(prompt, opts) + (startPhase ? ` (giai đoạn ${startPhase})` : ""), "agent() trả null");
     }
     return value;
   };
-  const errorText = (error) => String(error?.message ?? error);
-  const parallel = (thunks) => Promise.all(thunks.map(async (thunk, index) => {
+  // Thông báo lỗi không bao giờ được ném: thunk có thể ném object không có prototype hoặc có toString lỗi.
+  const errorText = (error) => {
+    try {
+      return String(error?.message ?? error);
+    } catch {
+      return "lỗi không đọc được";
+    }
+  };
+  // Kết quả null của parallel/pipeline mà không do agent() lỗi hay ngoại lệ (thunk tự trả null) cũng là bước lỗi.
+  // Bước agent() null đã được ghi riêng nên chỉ ghi phần chưa giải thích được, tránh ghi trùng.
+  const settle = async (kind, run) => {
+    const before = failedSteps.length;
+    const results = await run();
+    const nulls = results.filter((value) => value === null || value === undefined).length;
+    const unexplained = nulls - (failedSteps.length - before);
+    if (unexplained > 0) {
+      recordFailure(`${kind} (${unexplained} kết quả null không do agent() lỗi)` + (currentPhase ? ` (giai đoạn ${currentPhase})` : ""), `${kind} trả null`);
+    }
+    return results;
+  };
+  const parallel = (thunks) => settle("parallel", () => Promise.all(thunks.map(async (thunk, index) => {
     try {
       return await thunk();
     } catch (error) {
       recordFailure(`parallel[${index}]` + (currentPhase ? ` (giai đoạn ${currentPhase})` : ""), errorText(error));
       return null;
     }
-  }));
-  const pipeline = (items, ...stages) => Promise.all(items.map(async (item, index) => {
+  })));
+  const pipeline = (items, ...stages) => settle("pipeline", () => Promise.all(items.map(async (item, index) => {
     try {
       let previous = item;
       for (const stage of stages) previous = await stage(previous, item, index);
@@ -100,7 +121,7 @@ function installApi() {
       recordFailure(`pipeline[${index}]` + (currentPhase ? ` (giai đoạn ${currentPhase})` : ""), errorText(error));
       return null;
     }
-  }));
+  })));
 
   const nondeterministic = () => { throw new Error("Workflow cần giá trị xác định. Hãy truyền giá trị qua args."); };
   const OriginalDate = Date;
@@ -124,7 +145,11 @@ function installApi() {
     // runner vẫn báo các bước lỗi qua tin hoàn thành (op "failed_steps").
     const isObject = returned !== null && typeof returned === "object" && !Array.isArray(returned);
     if (!isObject) return returned;
-    return { ...returned, status: returned.status === undefined || returned.status === "done" ? "partial" : returned.status, failedSteps };
+    // Chuẩn hoá qua JSON trước khi spread để giữ đúng giá trị tuần tự hóa (Date, toJSON...) như khi không có bước lỗi.
+    const json = stringify(returned);
+    const plain = json === undefined ? returned : parse(json);
+    if (plain === null || typeof plain !== "object" || Array.isArray(plain)) return plain;
+    return { ...plain, status: plain.status === undefined || plain.status === "done" ? "partial" : plain.status, failedSteps };
   };
 
   const complete = async (run) => {

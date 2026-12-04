@@ -14,7 +14,9 @@ const rules: Array<[type: string, pattern: RegExp]> = [
 
 // Tên khoá chứa SECRET/TOKEN/PASSWORD/API_KEY/PRIVATE_KEY (vd NPM_TOKEN, AWS_SECRET_ACCESS_KEY, "db_password").
 // Không khớp số nhiều "max_tokens" hay "token count" (không có dấu = hoặc :).
-const keyValue = /(["']?)([\w.-]*(?:SECRET|TOKEN|PASSWORD|API_?KEY|PRIVATE_?KEY)(?!S\b)[\w.-]*)\1(\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s"',;}]+)/gi;
+// Bắt đầu ở đầu token (lookbehind) để quét tuyến tính, không quét lại hậu tố của chuỗi dài không có khoảng trắng.
+// Giá trị trong nháy chấp nhận dấu nháy đã escape (\" hoặc \').
+const keyValue = /(?<![\w.-])(["']?)([\w.-]*(?:SECRET|TOKEN|PASSWORD|API_?KEY|PRIVATE_?KEY)(?!S\b)[\w.-]*)\1(\s*[=:]\s*)("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s"',;}]+)/gi;
 
 export function redactSecrets(text: string): string {
   let out = text;
