@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { parse } from "yaml";
 import { z } from "zod";
 import { parseAgentFile, parseWorkerFile } from "../server/library/agent-file.ts";
@@ -19,6 +19,44 @@ async function readProfile(id, template) {
   } catch (error) {
     throw new Error(`.utracode/agents/${relativePath}: ${error.message}`, { cause: error });
   }
+}
+
+// Gói references/ của mọi agent (kể cả thư mục con) để runtime đọc bản đi kèm qua read_agent_reference.
+// Cùng giới hạn với runtime: 128 KiB mỗi tệp, tối đa 100 tệp mỗi agent, sâu tối đa 3 cấp, bỏ qua liên kết tượng trưng.
+const maxReferenceBytes = 128 * 1024;
+const maxReferenceFiles = 100;
+const maxReferenceDepth = 3;
+async function readReferences(directory, prefix = "", depth = 1) {
+  const files = {};
+  let entries;
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === "ENOENT") return files;
+    throw error;
+  }
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const path = prefix + entry.name;
+    const url = new URL(entry.name + (entry.isDirectory() ? "/" : ""), directory);
+    if (entry.isDirectory() && depth < maxReferenceDepth) {
+      Object.assign(files, await readReferences(url, path + "/", depth + 1));
+    } else if (entry.isFile()) {
+      if ((await stat(url)).size > maxReferenceBytes) throw new Error(`references/${path} vượt giới hạn 128 KiB.`);
+      files[path] = await readFile(url, "utf8");
+    }
+  }
+  if (Object.keys(files).length > maxReferenceFiles) throw new Error(`Tối đa ${maxReferenceFiles} tệp references mỗi agent.`);
+  return files;
+}
+
+async function readAllReferences() {
+  const entries = await readdir(agentsDirectory, { withFileTypes: true });
+  const result = {};
+  for (const { name } of entries.filter((entry) => entry.isDirectory() && entry.name !== "references").sort((a, b) => a.name.localeCompare(b.name))) {
+    const files = await readReferences(new URL(`${name}/references/`, agentsDirectory));
+    if (Object.keys(files).length) result[name] = files;
+  }
+  return result;
 }
 
 async function readDefaultWorkflows() {
@@ -91,6 +129,11 @@ const output = [
 const generatedFile = new URL("../shared/agent-profiles.generated.ts", import.meta.url);
 await Promise.all([
   writeFile(generatedFile, output),
+  writeFile(
+    new URL("../server/agent-references.generated.ts", import.meta.url),
+    "// Sinh từ .utracode/agents/<id>/references bằng npm run sync:agents.\n\n" +
+      `export const agentReferences: Record<string, Record<string, string>> = ${JSON.stringify(await readAllReferences(), null, 2)};\n`,
+  ),
   writeFile(
     new URL("../server/default-workflows.generated.ts", import.meta.url),
     "// Sinh từ .utracode/workflows bằng npm run sync:agents.\n\n" +

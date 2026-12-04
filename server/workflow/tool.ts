@@ -111,6 +111,8 @@ export function defineRunWorkflowTool(
             maxTokens: budget?.maxTokens,
             cache, signal: controller.signal, abortReason: () => entry.abortReason,
             resolveAgent: (id) => library.agents.resolve(id, agent.cwd),
+            listReferences: async (id) => (await library.agents.references(id, agent.cwd))?.files ?? [],
+            disabledProviders: () => library.settings.disabledProviders(),
           })).then(() => {
             runs?.delete(runId);
           }).catch((error) => {

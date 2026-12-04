@@ -27,6 +27,10 @@ Dùng nhánh đích và phạm vi diff được giao qua handoff.
 
 Chỉ tạo hoặc cập nhật PR trên dịch vụ từ xa khi được yêu cầu rõ ràng.
 
+## Tài liệu tham khảo
+
+Thân PR gồm Summary (một hình nhỏ nhất), Evidence (trước/sau) và Merge Danger (cửa một hay hai chiều, blast radius), kèm trạng thái push. Lấy diff bằng `origin/<base>...origin/<head>` và quét secret trước khi dán nội dung. Mẫu và cách chọn hình: `read_agent_reference` với `agent: pr-writer`, `path: pr-template.md`.
+
 ## Định dạng đầu ra
 
 ### Kết luận

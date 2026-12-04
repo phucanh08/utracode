@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { PaseoAgentHandle, PaseoApi } from "@getpaseo/client";
 import { z } from "zod";
 import type { AgentModelDefaults } from "../../shared/library.ts";
-import { agentProfiles, maxWorkerDepth, modeIds, worker, workerDepthKey } from "../../shared/profiles.ts";
+import { agentProfiles, maxWorkerDepth, modeIds, withReferenceList, worker, workerDepthKey } from "../../shared/profiles.ts";
 import { agentLaunchConfig } from "../agent-launch.ts";
 import { notifyAgent } from "../notify.ts";
 import { createWorkerModelResolver, isModelLimitError, modelSwitchNotice } from "../worker-model.ts";
@@ -29,6 +29,7 @@ const requestSchema = z.object({
     effort: z.string().trim().min(1).optional(),
     includeProvider: z.boolean().optional(),
     excludedProvider: z.enum(["codex", "claude"]).optional(),
+    excludedModel: z.string().trim().min(1).optional(),
     timeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
   }),
 });
@@ -42,7 +43,11 @@ type AgentPoolOptions = {
   paseo: PaseoApi;
   // Tra agent theo ID. Mặc định chỉ dùng bản đi kèm plugin.
   resolveAgent?: (id: string) => Promise<AgentRole | undefined>;
+  // Tên tệp references của agent. Có thì bước agent() nhận danh sách tệp như create_worker (nội dung đọc qua read_agent_reference).
+  listReferences?: (id: string) => Promise<readonly string[]>;
   cache?: Map<string, RunStep>;
+  // Provider người dùng tạm tắt (D9), đọc mỗi lần chọn model.
+  disabledProviders?: () => Promise<readonly string[]> | readonly string[];
   workspaceId: string;
   callerId: string;
   permissionParentId?: string | null;
@@ -65,7 +70,7 @@ export function createAgentPool(options: AgentPoolOptions) {
   const { paseo, workspaceId, callerId, permissionParentId, runId, deadline, maxTokens, signal, log } = options;
   const resolveAgent = options.resolveAgent ?? (async (id: string): Promise<AgentRole | undefined> =>
     Object.values(agentProfiles).find((profile) => profile.id === id));
-  const resolveWorkerModel = createWorkerModelResolver();
+  const resolveWorkerModel = createWorkerModelResolver({ disabledProviders: options.disabledProviders });
   const permissionRecipients = new Set([callerId]);
   if (permissionParentId) permissionRecipients.add(permissionParentId);
   const pending = new Set<Promise<Answer>>();
@@ -154,10 +159,14 @@ export function createAgentPool(options: AgentPoolOptions) {
     const expiresAt = Math.min(deadline, Date.now() + (opts.timeoutMs ?? defaultAgentTimeoutMs));
     try {
       const launch = await resolveWorkerModel(paseo, opts.provider, opts.model, opts.effort, {
-        mode: profile?.mode, requireEffort: true, defaults: profile, excludedProvider: opts.excludedProvider,
+        mode: profile?.mode, requireEffort: true, defaults: profile,
+        excludedProvider: opts.excludedProvider, excludedModel: opts.excludedModel,
       });
       if (!launch.config) throw new Error(launch.error);
       const validator = opts.schema && z.fromJSONSchema(opts.schema);
+      const systemPrompt = profile?.id && options.listReferences
+        ? withReferenceList(profile.systemPrompt, profile.id, await options.listReferences(profile.id))
+        : (profile ?? worker).systemPrompt;
       const schemaInstruction = opts.schema
         ? `Chỉ trả JSON đúng schema sau, không dùng Markdown hoặc thêm lời giải thích ngoài JSON.\n${JSON.stringify(opts.schema)}`
         : "";
@@ -171,13 +180,18 @@ export function createAgentPool(options: AgentPoolOptions) {
         }
         const config = agentLaunchConfig({
           ...selection,
-          systemPrompt: (profile ?? worker).systemPrompt,
+          systemPrompt,
           id: profile?.id,
           tools: profile?.tools,
           disallowedTools: profile?.disallowedTools,
         });
+        // Verifier chạy cùng provider với bên tạo kết quả (provider khác bị tắt hoặc không khả dụng): gắn cảnh báo.
+        const sameProviderVerification = Boolean(opts.excludedProvider) && selection.provider === opts.excludedProvider;
         const answerWithProvider = (value: Answer) => fitAnswer(
-          value !== null && opts.includeProvider ? { provider: selection.provider, value } : value, prefix, log,
+          value !== null && opts.includeProvider
+            ? { provider: selection.provider, model: selection.model, ...(sameProviderVerification ? { sameProviderVerification: true } : {}), value }
+            : value,
+          prefix, log,
         );
         let child: PaseoAgentHandle | undefined;
         let archiveTask: Promise<unknown> | undefined;
@@ -209,6 +223,9 @@ export function createAgentPool(options: AgentPoolOptions) {
           });
           ++created;
           if (notice) log(`${prefix}: ${notice}`);
+          if (sameProviderVerification) {
+            log(`sameProviderVerification: ${prefix} chạy cùng provider ${selection.provider}, model ${selection.model}${opts.excludedModel ? ` (bên tạo kết quả dùng ${opts.excludedModel})` : ""}. Độ độc lập thấp hơn.`);
+          }
           signal.addEventListener("abort", onAbort, { once: true });
           if (signal.aborted) return null;
 

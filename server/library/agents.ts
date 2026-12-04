@@ -1,3 +1,4 @@
+import { agentReferences } from "../agent-references.generated.ts";
 import { agentProfiles } from "../../shared/agent-profiles.generated.ts";
 import {
   agentDefinition, librarySlug, maxIdLength, reservedAgentIds,
@@ -13,6 +14,19 @@ const bundled = new Map<string, AgentDefinition>(Object.values(agentProfiles).ma
   profile.id,
   { ...profile, tools: [...profile.tools], disallowedTools: [...profile.disallowedTools] },
 ]));
+
+const maxReferenceFiles = 100;
+const maxReferenceDepth = 3;
+export type AgentReferences = { source: LibrarySource; files: string[] };
+
+// Đường dẫn tương đối trong references/. Từ chối tuyệt đối, "..", "." và ký tự điều khiển trước khi chạm vào đĩa.
+function referenceSegments(path: string) {
+  const segments = path.split("/");
+  if (!path || path.includes("\\") || /[\u0000-\u001f]/.test(path) || segments.some((segment) => !segment || segment === "." || segment === "..")) {
+    throw new Error("Đường dẫn references không hợp lệ: chỉ dùng đường dẫn tương đối, không có '..'.");
+  }
+  return segments;
+}
 
 export function isAgentId(id: string) {
   return id.length <= maxIdLength && librarySlug.test(id) && !reservedAgentIds.includes(id);
@@ -46,6 +60,29 @@ export function createAgentLibrary(dataDir: string) {
       }
     }));
     return loaded;
+  }
+
+  // Liệt kê tệp thường trong references/ (đệ quy, bỏ liên kết tượng trưng).
+  async function listReferenceFiles(layer: Layer, id: string, directory: string[] = [], depth = 1): Promise<string[]> {
+    const entries = await listContained(layer.root, [...layer.prefix, "agents", id, "references", ...directory]);
+    const files: string[] = [];
+    for (const entry of entries) {
+      const path = [...directory, entry.name];
+      if (entry.isFile()) files.push(path.join("/"));
+      else if (entry.isDirectory() && depth < maxReferenceDepth) files.push(...await listReferenceFiles(layer, id, path, depth + 1));
+    }
+    return files.slice(0, maxReferenceFiles);
+  }
+
+  // Lớp đầu tiên (repo, host, bản đi kèm) có tệp references của agent thắng toàn bộ, nên danh sách và nội dung luôn cùng một lớp.
+  async function referenceLayer(id: string, cwd?: string) {
+    if (!isAgentId(id)) throw new Error("ID agent không hợp lệ.");
+    for (const layer of [...(cwd ? [repoLayer(cwd)] : []), custom]) {
+      const files = await listReferenceFiles(layer, id);
+      if (files.length) return { layer, files, source: layer.source };
+    }
+    const files = Object.keys(agentReferences[id] ?? {}).sort().slice(0, maxReferenceFiles);
+    if (files.length) return { files, source: "bundled" as const };
   }
 
   // Thứ tự ưu tiên: repo, bản tuỳ chỉnh trên host, bản đi kèm plugin.
@@ -108,6 +145,22 @@ export function createAgentLibrary(dataDir: string) {
     async remove(id: string) {
       if (!isAgentId(id)) throw new Error("ID agent không hợp lệ.");
       return removeContained(dataDir, ["agents", id, "AGENT.md"], true);
+    },
+
+    async references(id: string, cwd?: string): Promise<AgentReferences | undefined> {
+      const found = await referenceLayer(id, cwd);
+      return found && { source: found.source, files: found.files };
+    },
+
+    // Trả undefined khi agent không có references hoặc tệp không tồn tại.
+    async readReference(id: string, path: string, cwd?: string) {
+      const segments = referenceSegments(path);
+      const found = await referenceLayer(id, cwd);
+      if (!found) return;
+      const text = found.layer
+        ? await readContained(found.layer.root, [...found.layer.prefix, "agents", id, "references", ...segments])
+        : Object.hasOwn(agentReferences[id] ?? {}, segments.join("/")) ? agentReferences[id][segments.join("/")] : undefined;
+      return text === undefined ? undefined : { source: found.source, text, files: found.files };
     },
 
     // Trả undefined khi không có agent. Báo lỗi khi bản trong repo hoặc trên host không hợp lệ.

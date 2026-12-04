@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import {
-  agentDefinition, agentDefinitionsRpc, deleteAgentRpc, getAgentRpc, listAgentsRpc, saveAgentRpc,
+  agentDefinition, agentDefinitionsRpc, deleteAgentRpc, getAgentRpc, knownProviders, listAgentsRpc, providerSettingsRpc,
+  saveAgentRpc, saveProviderSettingsRpc,
   type AgentDetail, type AgentSummary,
 } from "../shared/library";
 import {
@@ -81,6 +82,45 @@ function LegacyProfilesBanner({ theme }: { theme: Theme }) {
           {`Giữ nguyên: ${kept.map(({ id, reason }) => `${id} (${reason})`).join(" ")}`}
         </Notice>
       ) : null}
+    </View>
+  );
+}
+
+// Tạm tắt provider (D9): lưu trên host, có hiệu lực ngay cho lần chọn model tiếp theo. Luôn phải còn một provider.
+function ProviderToggles({ theme }: { theme: Theme }) {
+  const loadSettings = useRpc(providerSettingsRpc);
+  const saveSettings = useRpc(saveProviderSettingsRpc);
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const key = [...queryRoot, "providers"];
+  const settings = useQuery({ queryKey: key, queryFn: () => loadSettings({}), refetchOnWindowFocus: false });
+  const save = useMutation({
+    mutationFn: (disabledProviders: string[]) => saveSettings({ disabledProviders: disabledProviders as never }),
+    onSuccess: async (saved) => {
+      queryClient.setQueryData(key, saved);
+      toast.show(saved.disabledProviders.length ? `Đang tắt: ${saved.disabledProviders.join(", ")}.` : "Đã bật mọi provider.", { variant: "success" });
+    },
+  });
+  if (settings.error) return <Notice theme={theme} tone="danger">{`Không tải được cấu hình provider. ${errorText(settings.error)}`}</Notice>;
+  if (!settings.data) return <Busy theme={theme} label="Đang tải provider…" />;
+  const disabled = settings.data.disabledProviders;
+  return (
+    <View style={{ gap: 8 }}>
+      <Notice theme={theme}>
+        Provider tạm tắt: agent mặc định dùng provider này tự chuyển sang provider còn lại, chọn rõ provider đã tắt thì báo lỗi. Cần giữ ít nhất một provider.
+      </Notice>
+      {knownProviders.map((provider) => {
+        const off = disabled.includes(provider);
+        const last = !off && disabled.length >= knownProviders.length - 1;
+        return (
+          <Button
+            key={provider} theme={theme} tone={off ? "danger" : "plain"} disabled={save.isPending || last}
+            label={off ? `${provider}: đang tắt · bấm để bật` : last ? `${provider}: đang bật (provider cuối, không tắt được)` : `${provider}: đang bật · bấm để tắt`}
+            onPress={() => save.mutate(off ? disabled.filter((entry) => entry !== provider) : [...disabled, provider])}
+          />
+        );
+      })}
+      {save.error ? <Notice theme={theme} tone="danger">{errorText(save.error)}</Notice> : null}
     </View>
   );
 }
@@ -324,7 +364,7 @@ export function AgentSettings({ theme, layout }: PluginSurfaceProps) {
     <LibraryShell
       theme={theme} layout={layout} title="Agents" createLabel="Tạo agent" emptyText="Chưa có agent nào."
       info="Agent chuyên trách dùng cho create_worker và workflow. Có thể đặt provider, model và effort mặc định cho agent. Bản tuỳ chỉnh được lưu trên host này."
-      banner={<LegacyProfilesBanner theme={theme} />}
+      banner={<View style={{ gap: 12 }}><ProviderToggles theme={theme} /><LegacyProfilesBanner theme={theme} /></View>}
       workspaceId={workspaceId}
       onWorkspaceChange={(next) => { setWorkspaceId(next); setSelectedId(null); setCreating(null); }}
       items={list.data?.agents.map((agent) => ({

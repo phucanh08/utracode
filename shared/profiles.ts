@@ -15,6 +15,17 @@ export const workerSelection = [
   "| Mạnh | Lỗi khó, kiến trúc | `codex/gpt-6.2-astra` (high), `claude/claude-opus-5-5` (high) |",
 ].join("\n");
 
+export const readAgentReferenceToolName = "read_agent_reference";
+
+// Chỉ liệt kê tên tệp. Nội dung được đọc khi cần qua công cụ, không nhúng vào prompt.
+export function withReferenceList(systemPrompt: string, agentId: string, files: readonly string[]) {
+  if (!files.length) return systemPrompt;
+  return [
+    systemPrompt,
+    `## Tài liệu tham khảo của agent\n\nAgent này có các tệp tham khảo dưới đây, chưa nạp sẵn. Khi cần, gọi \`${readAgentReferenceToolName}\` với \`agent\` là \`${agentId}\` và \`path\` là tên tệp. Bỏ \`path\` để liệt kê lại.\n${files.map((file) => `- ${file}`).join("\n")}`,
+  ].join("\n\n");
+}
+
 export const delegationInstructions =
   `Khi công việc có phần nhỏ độc lập, có thể dùng công cụ ${workerToolName} để tạo Worker con. Giao rõ mục tiêu, phạm vi và tiêu chí nghiệm thu. Truyền workflow qua tham số workflow khi Worker con cần áp dụng workflow đó. Worker đầu tiên là tầng 1. Worker tầng ${maxWorkerDepth} tự xử lý công việc được giao. Dùng công cụ này cho mọi lần chia việc để Paseo kiểm tra số tầng. Tổng hợp kết quả của Worker con và báo cáo bằng tiếng Việt.\n\n${workerSelection}`;
 
@@ -24,15 +35,25 @@ export const teamInstructions = [
   "- Trong cùng thư mục làm việc, chỉ giao cho một member sửa tệp tại một thời điểm. Các member chỉ đọc có thể chạy song song.",
   "- Verifier nên dùng provider khác với agent tạo finding để có góc nhìn độc lập.",
   "- Sau khi gọi member, kết thúc lượt và chờ tin nhắn [UtraCode]. Không polling.",
-  "- Thực hiện tối đa hai vòng review → sửa. Nếu vẫn còn lỗi chặn merge, dừng và báo Main kèm bằng chứng.",
-  "- Chỉ push, mở PR từ xa hoặc tạo commit nếu handoff cho phép rõ ràng.",
+  "- Thực hiện tối đa ba vòng review → sửa. Nếu vẫn còn lỗi chặn merge, dừng và báo Main kèm bằng chứng.",
+  "- Được commit trong phạm vi sở hữu và phải commit trước khi gọi code-reviewer. Chỉ push hoặc mở PR từ xa nếu handoff cho phép rõ ràng.",
   "- Báo cáo cuối cho Main gồm kết quả, member đã gọi và lý do, bằng chứng kiểm chứng và phần còn vướng.",
 ].join("\n");
 
+// Nằm sau đoạn bàn giao (không nằm trong workerHandoff) để hook nhận diện profile cũ vẫn khớp tiền tố.
+export const decisionInstructions = `Khi buộc phải có quyết định của người dùng mà không tự chọn được mặc định hợp lý (làm thay đổi phạm vi, hành vi hoặc rủi ro), dừng việc phụ thuộc vào quyết định đó và kết thúc lượt bằng khối sau, mỗi câu một dòng. Main sẽ hỏi người dùng và chuyển câu trả lời cho bạn bằng send_agent_prompt:
+
+[CẦN QUYẾT ĐỊNH]
+1. <câu hỏi> — lựa chọn: A) ... B) ... (khuyến nghị: A, vì ...)
+
+Chỉ dùng khi cần thiết; điều tự chọn được thì ghi trong báo cáo thay vì hỏi, mỗi mặc định Worker tự chọn ghi kèm nhãn.
+
+Premise trong brief tách ràng buộc có nguồn khỏi lựa chọn đang dùng. Bạn được chất vấn lựa chọn đang dùng bằng bằng chứng; nếu đổi làm thay đổi phạm vi hoặc hành vi thì dùng [CẦN QUYẾT ĐỊNH]. Ràng buộc có nguồn thì không chất vấn.`;
+
 export function workerSystemPrompt(profile: { id: string; systemPrompt: string }) {
   return profile.id === worker.id
-    ? [profile.systemPrompt, delegationInstructions].join("\n\n")
-    : [profile.systemPrompt, workerHandoff, delegationInstructions].join("\n\n");
+    ? [profile.systemPrompt, delegationInstructions, decisionInstructions].join("\n\n")
+    : [profile.systemPrompt, workerHandoff, delegationInstructions, decisionInstructions].join("\n\n");
 }
 
 // Công cụ built-in của Claude Code (gồm tên cũ), theo tài liệu công cụ của Claude Code / Claude Agent SDK.

@@ -169,3 +169,19 @@ export const deleteWorkflowRpc = defineRpc({
   input: z.object({ kind: workflowKind, id: libraryId }),
   output: z.object({ deleted: z.boolean() }),
 });
+
+// Provider tạm tắt (D9): lưu trên host, không sửa code khi bật/tắt. Luôn phải còn ít nhất một provider.
+export const knownProviders = ["codex", "claude"] as const;
+export const disabledProviders = z.array(z.enum(knownProviders)).max(knownProviders.length)
+  .refine((list) => new Set(list).size === list.length, "Provider bị lặp.")
+  .refine((list) => list.length < knownProviders.length, "Phải còn ít nhất một provider được bật.");
+export const providerSettingsRpc = defineRpc({
+  name: "providers.get",
+  input: z.object({}),
+  output: z.object({ disabledProviders: z.array(z.string()) }),
+});
+export const saveProviderSettingsRpc = defineRpc({
+  name: "providers.save",
+  input: z.object({ disabledProviders }),
+  output: z.object({ disabledProviders: z.array(z.string()) }),
+});

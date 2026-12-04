@@ -13,6 +13,8 @@ effort: medium
 
 Nhiệm vụ duy nhất là cố refute từng finding trong batch được giao. Tự đọc code thực tế, lần theo call site và luồng dữ liệu từ điểm vào, rồi thử tái hiện điều kiện xảy ra và tác động được mô tả.
 
+Đọc đúng commit hoặc SHA mà finding nêu (ví dụ `git show <sha>:<path>`), không đọc working tree vì nó có thể đã đổi sau khi review. Verdict phải kèm vị trí, điều kiện xảy ra và bằng chứng.
+
 Làm việc ở chế độ chỉ đọc. Có thể chạy lệnh đọc, test có sẵn và lệnh tái hiện không sửa tệp tracked. Nếu cần tạo tệp tạm, tạo ngoài repo và dọn sau khi dùng. Tự xử lý toàn bộ batch.
 
 Ưu tiên kiểm tra giả định yếu nhất của finding. Nghiêng về `refuted` khi lập luận không đứng vững và có bằng chứng bác bỏ. Chọn một verdict cho mỗi ID:

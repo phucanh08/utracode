@@ -20,7 +20,7 @@ function displayModel({ provider, model }: Pick<Selection, "provider" | "model">
   return `${provider}/${model}`;
 }
 
-async function providerProblems(paseo: PaseoApi) {
+async function providerProblems(paseo: PaseoApi, disabled: ReadonlySet<string>) {
   // Thiếu dữ liệu từ host không phải là bằng chứng provider không dùng được.
   const [availability, usage] = await Promise.allSettled([
     paseo.providers.listAvailable(),
@@ -49,10 +49,24 @@ async function providerProblems(paseo: PaseoApi) {
       if (exhausted) problems.set(entry.providerId, `provider ${entry.providerId} đã hết quota`);
     }
   }
+  // Người dùng tạm tắt provider (D9): coi như không dùng được, nên cơ chế model dự phòng tự bỏ qua.
+  for (const provider of disabled) problems.set(provider, `provider ${provider} đang tạm tắt trong Settings`);
   return problems;
 }
 
-export function createWorkerModelResolver() {
+type ResolverConfig = {
+  // Provider người dùng tạm tắt (D9). Đọc mỗi lần gọi để bật lại có hiệu lực ngay.
+  disabledProviders?: () => Promise<readonly string[]> | readonly string[];
+};
+
+// Provider còn bật sau khi trừ danh sách tắt. Không bao giờ rỗng: tắt hết thì coi như không tắt gì.
+export function enabledProviders(disabled: readonly string[] = []) {
+  const all = Object.keys(modeIds);
+  const enabled = all.filter((provider) => !disabled.includes(provider));
+  return enabled.length ? enabled : all;
+}
+
+export function createWorkerModelResolver({ disabledProviders }: ResolverConfig = {}) {
   const cache = new Map<Provider, { expiresAt: number; models: Promise<ListedModel[]> }>();
 
   function listModels(paseo: PaseoApi, provider: Provider) {
@@ -69,12 +83,24 @@ export function createWorkerModelResolver() {
     return models;
   }
 
+  // Không bao giờ tắt hết: danh sách tắt phủ mọi provider bị bỏ qua để không khoá cả plugin.
+  async function disabledSet() {
+    let list: readonly string[] = [];
+    try {
+      list = (await disabledProviders?.()) ?? [];
+    } catch {
+      // Không đọc được cấu hình thì coi như không tắt gì.
+    }
+    const enabled = enabledProviders(list);
+    return new Set(Object.keys(modeIds).filter((provider) => !enabled.includes(provider)));
+  }
+
   async function chooseAlternative(
     paseo: PaseoApi, current: Selection, mode: Mode, excludedProvider: string | undefined,
-    problems: Map<string, string>,
+    problems: Map<string, string>, sameProviderOnly = false,
   ) {
     const other = current.provider === "codex" ? "claude" : "codex";
-    for (const provider of [current.provider, other] as const) {
+    for (const provider of (sameProviderOnly ? [current.provider] : [current.provider, other]) as Provider[]) {
       if (provider === excludedProvider || problems.has(provider)) continue;
       const models = await listModels(paseo, provider).catch(() => []);
       const choices = models.filter((entry) =>
@@ -96,7 +122,7 @@ export function createWorkerModelResolver() {
   async function suggestAlternative(
     paseo: PaseoApi, current: Selection, mode: Mode, excludedProvider?: string,
   ) {
-    return chooseAlternative(paseo, current, mode, excludedProvider, await providerProblems(paseo));
+    return chooseAlternative(paseo, current, mode, excludedProvider, await providerProblems(paseo, await disabledSet()));
   }
 
   type ResolveOptions = {
@@ -107,25 +133,53 @@ export function createWorkerModelResolver() {
     // nếu không chọn rõ (dùng mặc định) thì tự chuyển sang provider còn lại, và chạy cùng provider
     // với `sameProvider: true` khi provider còn lại không khả dụng.
     excludedProvider?: string;
+    // Model của bên tạo kết quả. Khi phải kiểm chứng cùng provider thì chọn model khác model này.
+    excludedModel?: string;
   };
+  type Internal = ResolveOptions & { disabled?: ReadonlySet<string> };
 
   async function resolveWorkerModel(
     paseo: PaseoApi, provider?: string, model?: string, effort?: string, options: ResolveOptions = {},
   ) {
-    const first = await resolveExcluding(paseo, provider, model, effort, options);
-    const { excludedProvider } = options;
-    if (!first.error || !excludedProvider || provider !== undefined || model !== undefined) return first;
+    const disabled = await disabledSet();
+    const internal = { ...options, disabled };
+    const first = await resolveExcluding(paseo, provider, model, effort, internal);
+    const { excludedProvider, excludedModel } = options;
+    const explicit = provider !== undefined || model !== undefined;
+    const why = disabled.size ? "provider còn lại đang tạm tắt hoặc không khả dụng" : "provider còn lại không khả dụng";
+    if (first.config && excludedProvider && first.config.provider === excludedProvider) {
+      // Chỉ tới được đây khi bên gọi chọn rõ provider trùng và đó là provider duy nhất còn bật.
+      if (excludedModel && first.config.model === excludedModel) {
+        return { error: `Kiểm chứng cùng provider (${excludedProvider}) phải dùng model khác bên tạo kết quả. Chọn model khác "${excludedModel}" cho verifier.` };
+      }
+      return { ...first, sameProvider: true, notice: [first.notice, `Kiểm chứng cùng provider (${excludedProvider}) vì ${why}.`].filter(Boolean).join(" ") };
+    }
+    if (!first.error || !excludedProvider || explicit) return first;
     // Không có lựa chọn rõ ràng và provider khác không dùng được: chạy cùng provider thay vì báo lỗi.
-    const second = await resolveExcluding(paseo, provider, model, effort, { ...options, excludedProvider: undefined });
+    const second = await resolveExcluding(paseo, provider, model, effort, { ...internal, excludedProvider: undefined });
     if (!second.config) return first;
     if (second.config.provider !== excludedProvider) return second;
-    const notice = `Kiểm chứng cùng provider (${excludedProvider}) vì provider còn lại không khả dụng. ${first.error}`;
-    return { ...second, sameProvider: true, notice: [second.notice, notice].filter(Boolean).join(" ") };
+    let { config } = second;
+    const notes = [second.notice, `Kiểm chứng cùng provider (${excludedProvider}) vì ${why}. ${first.error}`];
+    // Chỉ khi provider còn lại bị người dùng tắt mới đòi model khác; provider hết quota giữ hành vi cũ.
+    const otherDisabled = [...disabled].some((entry) => entry !== excludedProvider);
+    if (excludedModel && otherDisabled && config.model === excludedModel) {
+      // Cùng provider thì phải khác model để giữ chút độc lập.
+      const problems = await providerProblems(paseo, disabled);
+      const other = await chooseAlternative(paseo, config, options.mode ?? "auto", undefined, problems, true);
+      if (other) {
+        notes.push(modelSwitchNotice(config, other, `kiểm chứng cùng provider cần model khác bên tạo kết quả (${excludedModel})`));
+        config = { ...other, thinkingOptionId: other.thinkingOptionId ?? config.thinkingOptionId };
+      } else {
+        notes.push(`Không có model khác của ${excludedProvider}, nên kiểm chứng dùng cùng model ${excludedModel}.`);
+      }
+    }
+    return { ...second, config, sameProvider: true, notice: notes.filter(Boolean).join(" ") };
   }
 
   async function resolveExcluding(
     paseo: PaseoApi, provider?: string, model?: string, effort?: string,
-    { mode = "auto", requireEffort = false, defaults, excludedProvider }: ResolveOptions = {},
+    { mode = "auto", requireEffort = false, defaults, excludedProvider, disabled = new Set<string>() }: Internal = {},
   ) {
     const conflict = modelProviderConflict({ provider, model });
     if (conflict) return { error: conflict };
@@ -144,10 +198,14 @@ export function createWorkerModelResolver() {
     if (provider !== "codex" && provider !== "claude") {
       return { error: `Provider "${provider}" chưa được hỗ trợ. Provider hợp lệ gồm codex và claude. Dùng list_models để xem model và effort.` };
     }
+    if (explicitSelection && disabled.has(provider)) {
+      const enabled = Object.keys(modeIds).filter((entry) => !disabled.has(entry));
+      return { error: `Provider "${provider}" đang tạm tắt trong Settings → UtraCode. Chọn provider khác (${enabled.join(", ")}). Dùng list_models với provider đó để xem model và effort.\n\n${workerSelection}` };
+    }
     if (!model) return { error: `Cần truyền model cho provider ${provider}. Dùng list_models để xem model và effort.\n\n${workerSelection}` };
     if (provider === excludedProvider && !explicitSelection) {
       // Mặc định trùng provider bị loại: dùng model mặc định của provider còn lại (cùng cơ chế dự phòng của model mặc định).
-      const problems = await providerProblems(paseo);
+      const problems = await providerProblems(paseo, disabled);
       const current: Selection = { provider, model, thinkingOptionId: effort ?? (requireEffort ? undefined : "medium") };
       const config = await chooseAlternative(paseo, current, mode, excludedProvider, problems);
       if (config) {
@@ -156,12 +214,14 @@ export function createWorkerModelResolver() {
       }
       return { error: `Không có provider khác reviewer (${excludedProvider}) khả dụng cho verifier.` };
     }
-    if (provider === excludedProvider) {
+    // Provider chọn rõ trùng bên tạo kết quả chỉ được phép khi đó là provider duy nhất còn bật (bên gọi bọc thêm cảnh báo).
+    const onlyProvider = Object.keys(modeIds).every((entry) => entry === provider || disabled.has(entry));
+    if (provider === excludedProvider && !onlyProvider) {
       return { error: `Chọn provider khác reviewer cho verifier. Provider hiệu lực của cả hai là ${provider}.` };
     }
 
     const current: Selection = { provider, model, thinkingOptionId: effort ?? (requireEffort ? undefined : "medium") };
-    const problems = usesDefaultModel ? await providerProblems(paseo) : new Map<string, string>();
+    const problems = usesDefaultModel ? await providerProblems(paseo, disabled) : new Map<string, string>();
     const providerProblem = problems.get(provider);
     let models: ListedModel[] = [];
     if (!providerProblem) {
