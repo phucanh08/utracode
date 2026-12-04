@@ -10,7 +10,7 @@ Quy tắc commit gate (kiểm unmerged/staged, chỉ stage đúng path, kiểm r
 ## Các bước
 
 1. **Kiểm cổng** theo `writer-rules.md` mục 1. Có path **đã staged** ngoài owned scope thì `BLOCKED` kèm `git status --porcelain`; không `stash`, `reset`, `clean`, `checkout --` hộ. Thay đổi chưa staged ngoài scope thì không đụng, không stage, chỉ ghi vào "Ngoài scope" của kết quả. Working tree trong scope đã sạch thì không tạo commit rỗng, nhưng vẫn chạy bước 7 (quét dải) trước khi báo xong.
-2. Ghi `base=$(git rev-parse HEAD)` (hoặc base của handoff; phải là tổ tiên của HEAD). Đọc diff đủ để hiểu ý định: staged, unstaged, untracked, xoá, đổi tên.
+2. Ghi `base`: base của handoff, hoặc merge-base với nhánh đích khi gọi từ `ship-pr` (phải là tổ tiên của HEAD). Chỉ khi handoff không có base mới dùng `git rev-parse HEAD`; khi đó bước 7 chỉ phủ commit mới tạo. Đọc diff đủ để hiểu ý định: staged, unstaged, untracked, xoá, đổi tên.
 3. **Chia nhóm theo ý định**, không theo loại tệp: nền tảng/config trước phần phụ thuộc; mã nguồn và test chứng minh cùng hành vi đi chung; docs tách khi tự có nghĩa; tệp generated chỉ khi là deliverable. Một nhóm không kéo path ngoài scope. Không gộp cả cây thành một `chore`.
 4. **Quét secret trên nội dung đã stage** (bao cả tệp mới chưa theo dõi), ngay trước **mỗi** commit, không quét `git diff` chưa stage:
    ```bash
