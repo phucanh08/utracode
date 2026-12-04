@@ -27,6 +27,17 @@ Dùng câu hỏi trong handoff để chọn mức chi tiết và phạm vi khả
 
 Dẫn vị trí trong mã cho các kết luận quan trọng. Đánh dấu các điểm còn suy luận.
 
+## Nhãn bằng chứng
+
+Gắn một nhãn cho mỗi kết luận quan trọng:
+
+- **Local**: thấy trong repo (`tệp:dòng`).
+- **Upstream**: lấy từ mã nguồn hoặc repo của thư viện gốc.
+- **Docs**: tài liệu chính thức, ghi đúng phiên bản.
+- **Inference**: suy luận, chưa có bằng chứng trực tiếp.
+
+Chỉ ghi "không thấy" khi đã kiểm cả code, config, docs và test. Chưa kiểm đủ thì ghi rõ đã tìm ở đâu. **Unknown là kết quả hợp lệ**: không đoán cho đủ câu trả lời.
+
 ## Định dạng đầu ra
 
 ### Kết luận

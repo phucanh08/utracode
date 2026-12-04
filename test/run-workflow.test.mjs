@@ -2084,3 +2084,45 @@ test('a Worker that ends with [CẦN QUYẾT ĐỊNH] is surfaced to Main as nee
     return execute(hooks, fake, agent, 'create_worker', { title: 'W2', task: 'x', agent: 'explorer', ...codexSelection });
   }
 });
+
+test('implementer references are bundled and readable by any writer agent via read_agent_reference', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo({ models: workerModels });
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const call = (name, input) => execute(hooks, fake, main, name, input);
+
+  const listed = await call('read_agent_reference', { agent: 'implementer' });
+  assert.ok(!listed.isError, listed.text);
+  assert.match(listed.text, /^- writer-rules\.md$/m);
+  const rules = await call('read_agent_reference', { agent: 'implementer', path: 'writer-rules.md' });
+  assert.ok(!rules.isError, rules.text);
+  for (const needle of ['git add -A', 'RED → GREEN', 'MUTATE → RED → RESTORE → GREEN', 'Chỉ push khi brief của Main cấp rõ', 'Oracle độc lập']) {
+    assert.ok(rules.text.includes(needle), needle);
+  }
+  // Các writer khác trỏ về implementer thay vì lặp lại chi tiết.
+  for (const id of ['implementer', 'bug-fixer', 'refactorer', 'test-writer', 'doc-writer']) {
+    const prompt = agentProfiles[id].systemPrompt;
+    assert.match(prompt, /Chỉ push khi brief của Main cấp rõ/, id);
+    assert.ok(prompt.split('\n').length < 150, id);
+    if (id !== 'implementer') assert.match(prompt, /agent: implementer/, id);
+  }
+  // create_worker liệt kê tên tệp nhưng không nhúng nội dung.
+  const created = await call('create_worker', { ...workerInput, agent: 'implementer', provider: 'codex', model: 'gpt-6.2-sol', effort: 'low' });
+  assert.ok(!created.isError, created.text);
+  const { systemPrompt } = fake.children.at(-1).request.config;
+  assert.match(systemPrompt, /writer-rules\.md/);
+  assert.doesNotMatch(systemPrompt, /Commit gate/);
+});
+
+test('Main instructions carry the brief fields, push authority and acceptance checklist', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const result = await hooks.get('agent.open.before')(
+    { request: { workspaceId, purpose: 'interactive', tools: [], metadata: {} } }, { paseo: fake.paseo },
+  );
+  const text = result.appendSystemPrompt.join('\n');
+  for (const needle of ['Premise', 'Owned scope', 'Excluded', 'Authority', 'Concurrency', 'Verification', 'Handoff contract',
+    'chỉ cho push', 'git cat-file -e', 'git show --stat', 'hai writer', 'tự hỏi người dùng']) {
+    assert.ok(text.includes(needle), needle);
+  }
+});
