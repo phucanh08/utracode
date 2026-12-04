@@ -15,8 +15,8 @@ Trục này tách khỏi chất lượng. Code theo mọi chuẩn mà làm sai v
    - Có và đúng → PASS (không cần finding).
    - Thiếu hoặc làm dở → **MISSING**.
    - Có nhưng làm sai so với spec → **WRONG**.
-   - Có trong diff mà spec không đòi (scope creep) → **EXTRA**, trừ khi spec cho phép hoặc nó là điều kiện cần của yêu cầu khác.
-3. Mỗi finding **trích nguyên dòng spec** (`specQuote`) và `tệp:dòng` trong diff (hoặc ghi "không có trong diff" cho MISSING).
+   - Có trong diff mà contract/outcome của spec không đòi (scope creep) → **EXTRA**, trừ khi spec cho phép hoặc nó là điều kiện cần của yêu cầu khác. EXTRA là ngoài contract/outcome; chọn path hoặc hàm khác với gợi ý của plan không phải EXTRA hay WRONG. Hỏi "giữ contract/outcome không?" trước khi kết luận.
+3. Mỗi finding **trích nguyên dòng spec hoặc dòng contract** (`specQuote`) và `tệp:dòng` trong diff (hoặc ghi "không có trong diff" cho MISSING).
 
 ## Severity
 

@@ -24,7 +24,7 @@ Nêu mức scope, hướng đề xuất, phần có thể bắt đầu và trạ
 
 ### Kết quả
 
-Scope challenge, bảng item (ID, result, owned scope, boundary, test seam, done evidence, blocked by, state), Now/Next/Later kèm writer lease, quyết định cần chốt và trigger replan. Không commit tệp plan trừ khi handoff giao.
+Scope challenge, bảng item (ID, result, phạm vi + contract, boundary, test seam, done evidence, blocked by, state), Now/Next/Later kèm writer lease, quyết định cần chốt và trigger replan. Không commit tệp plan trừ khi handoff giao.
 
 ### Kiểm chứng
 

@@ -2509,7 +2509,11 @@ test('P5 plan-delivery workflows load, their references are bundled, and team in
     }
   }
   const template = await call('read_agent_reference', { agent: 'planner', path: 'plan-template.md' });
-  for (const needle of ['Test seam', 'Vấn đề', 'User stories', 'Quyết định triển khai', 'Quyết định test', 'Ngoài phạm vi']) assert.ok(template.text.includes(needle), needle);
+  for (const needle of ['Test seam', 'Bỏ bước này có hại gì', 'hạn dùng', 'gợi ý', 'Vấn đề', 'User stories', 'Quyết định triển khai', 'Quyết định test', 'Ngoài phạm vi']) assert.ok(template.text.includes(needle), needle);
+
+  const spec = await call('read_agent_reference', { agent: 'code-reviewer', path: 'spec-compliance.md' });
+  for (const needle of ['contract', 'giữ contract/outcome']) assert.ok(spec.text.includes(needle), needle);
+  assert.ok(bodies['plan-changes'].includes('phạm vi + contract'));
 
   for (const id of ['planner', 'pr-writer']) assert.ok(agentProfiles[id].systemPrompt.split('\n').length < 150, id);
   const { teamInstructions } = await import('../shared/profiles.ts');

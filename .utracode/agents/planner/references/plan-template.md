@@ -12,11 +12,14 @@ Outcome & evidence: <kết quả quan sát được> — <lệnh/đo chứng min
 Scope challenge: <HOLD | REDUCTION | EXPANSION> — <lý do>
 ```
 
-| ID | Result | Vai/write | Owned scope | Boundary | Test seam | Done evidence | Blocked by | State |
+| ID | Result | Vai/write | Phạm vi + contract | Boundary | Test seam | Done evidence | Blocked by | State |
 |---|---|---|---|---|---|---|---|---|
-| F1 | … | Engineer / write | `path` | không / chạm X, ruling ở đâu | `hàm(...)` | lệnh | — | ready |
+| F1 | … | Engineer / write | <hành vi hứa, input hợp lệ, state, ownership, biểu diễn lỗi, test chứng minh> (gợi ý: `path`) | không / chạm X, ruling ở đâu | <hành vi/giao diện cao nhất test gọi> (gợi ý: `hàm(...)`) | lệnh | — | ready |
 
-- **Test seam**: hàm/API cao nhất mà test gọi. Ưu tiên seam sẵn có, càng ít càng tốt; seam mới thì nêu để người dùng thấy.
+- **Phạm vi + contract**: plan khoá contract, không khoá implementation. Path và tên hàm chỉ là *gợi ý*; writer chọn path/hàm khác mà giữ contract thì không sai. Khi viết brief, Main/writer đổi phạm vi mô tả thành path/glob cho `Owned scope`.
+- **Bỏ bước này có hại gì?**: mỗi item ghi một câu; không nêu được hại cụ thể thì gộp hoặc xoá item.
+- **Code tạm** (adapter, compat, flag): ghi intent, hạn dùng và test chứng minh sẽ xoá; xếp cạnh expand → migrate → contract bên dưới.
+- **Test seam**: hành vi/giao diện cao nhất mà test gọi (tên hàm chỉ là gợi ý). Ưu tiên seam sẵn có, càng ít càng tốt; seam mới thì nêu để người dùng thấy.
 - **Blocked by**: chỉ ghi dependency có nguyên nhân cụ thể ("A blocks B vì B dùng interface A tạo"), không từ sở thích kiến trúc.
 - **State**: ready · blocked · in progress · candidate · accepted.
 - Dòng **Chẻ** cho từng item: "không dấu hiệu" | "<dấu hiệu> → chẻ" | "<dấu hiệu> — không chẻ, ruling ở `<sha>`". Dấu hiệu chẻ: cần ruling chưa chốt; chạm >1 boundary; done evidence gồm >2 nhóm hành vi độc lập; có bước chờ người/thiết bị (tách thành item riêng, chạy song song với phần viết).
