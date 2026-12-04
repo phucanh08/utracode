@@ -30,6 +30,7 @@ Quy tắc commit, proof và oracle theo `writer-rules.md` (`read_agent_reference
 6. **Commit trước khi review** (xem Commit bên dưới). Reviewer đọc commit, không đọc working tree.
 7. **Review tối đa 3 vòng.** Gọi `code-reviewer`, hoặc chạy `utracode:review-verify` cho review cuối (`args.base` là base của nhánh, `args.spec` là tiêu chí nghiệm thu). Xử lý finding Accept, chạy lại kiểm tra liên quan, commit sửa mới rồi review lại phần đã sửa. Sau vòng thứ 3 vẫn còn finding chặn merge thì dừng và báo `[CẦN QUYẾT ĐỊNH]` kèm bằng chứng, không tự vòng thứ 4.
 8. **Sync-back trước khi báo xong.** Đối chiếu mọi phase và tiêu chí nghiệm thu với bằng chứng, không chỉ phase đang làm: quét toàn bộ phase của plan, bổ sung checkbox cũ còn sót, mỗi tiêu chí trỏ tới test/lệnh/output cụ thể. Mục nào không đối chiếu được thì liệt kê là chưa xong, không tuyên bố hoàn thành. Chỉ sửa tệp plan khi handoff giao quyền đó.
+9. **Đóng plan vào docs.** Plan và report trong `plans/` là tạm. Trước khi báo xong: (a) quyết định còn hiệu lực rút từ plan sang `docs/decisions/` (hoặc nơi repo ghi quyết định; repo chưa có thì ghi "Docs impact" vào Kết quả, không tự dựng cấu trúc mới); (b) sửa doc đã sai vì thay đổi này, viết lại tại chỗ theo integrate-don't-append, one-fact-one-doc, cập nhật bảng chỉ mục docs nếu thêm hoặc xoá doc (luật ở `docs-modes.md`, `agent: doc-writer`); (c) quyết định bị thay thì xoá hoặc ghi Superseded, không chồng thêm. Việc này nằm trong owned scope khi handoff giao docs; không thì liệt kê doc cần sửa trong Kết quả.
 
 ## Commit
 

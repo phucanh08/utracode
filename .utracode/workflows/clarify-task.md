@@ -25,7 +25,7 @@ Chưa đủ 6 ô thì chưa có Task Contract, chưa giao writer. Người dùng
 ## Vòng hỏi
 
 1. Nhắc lại ý định trong một câu.
-2. **Tự tra trước, không hỏi điều grep ra được**: `CLAUDE.md`, README, test, script, `git log`. Cần đọc rộng thì giao `explorer` chỉ đọc. Tính từ mơ hồ ("production-ready", "sạch") không phải việc khảo sát: hỏi người dùng đo bằng gì.
+2. **Tự tra trước, không hỏi điều grep ra được**: `AGENTS.md` (hoặc `CLAUDE.md`), README, test, script, `git log`. Cần đọc rộng thì giao `explorer` chỉ đọc. Tính từ mơ hồ ("production-ready", "sạch") không phải việc khảo sát: hỏi người dùng đo bằng gì.
 3. Hỏi **cả vòng trong một tin**, **tối đa 5 câu**, đánh số, mỗi câu một ý và **kèm đáp án đề xuất cùng lý do**. Câu phụ thuộc câu khác để vòng sau. Quá 5 câu thì bỏ câu tra được hoặc để sau.
 4. Người dùng trả lời thì cập nhật contract và lặp lại. Đủ 6 ô thì dừng hỏi ngay.
 

@@ -13,14 +13,14 @@ Frontmatter: `description`, `agent` (lead), `team` (tuỳ chọn). Main hoặc W
 | `research` | `explorer` | Chỉ nguồn gốc (docs chính thức, source, spec), tối đa khoảng 5 lượt tìm, trích nguồn từng ý. `explorer` không có Write/Edit nên lead trả nội dung báo cáo, `doc-writer` ghi vào `plans/reports/` của repo đích khi brief yêu cầu lưu (lead gọi như member, hoặc Main giao sau) |
 | `explore-codebase` | `explorer` | Ước lượng quy mô, chia vùng thư mục không chồng nhau cho tối đa 4 `explorer` song song, ba mức sâu Quick/Standard/Deep; trinh sát chống làm lại (local → upstream → docs đúng version); trả brief 6 ô gắn nhãn evidence + *Relevant files* + *Unresolved questions* |
 | `plan-changes` | `planner` (chỉ đọc) | Scope challenge (EXPANSION/HOLD/REDUCTION), chẻ lát dọc có blocking edge (refactor rộng: expand → migrate → contract), Now/Next/Later với writer lease (mỗi checkout một writer), `[CẦN QUYẾT ĐỊNH]` khi ≥3 item hoặc chạm boundary; đầu vào có thể là log CI |
-| `implement-feature` | `implementer` | Gate plan và tiêu chí nghiệm thu trước khi code, vòng test → debug, review tối đa 3 vòng, sync-back |
+| `implement-feature` | `implementer` | Gate plan và tiêu chí nghiệm thu trước khi code, vòng test → debug, review tối đa 3 vòng, sync-back, đóng plan vào docs (quyết định còn hiệu lực sang `docs/decisions`) |
 | `write-tests` | `test-writer` | Kịch bản biên 12 chiều, chốt seam, làm lát dọc |
 | `refactor-code` | `refactorer` | Refactor giữ hành vi |
 | `code-review` | `code-reviewer` | Review theo hai trục tách riêng (Spec: MISSING/EXTRA/WRONG kèm dòng spec; Chất lượng: chuẩn repo trước, smell baseline Fowler sau) cộng adversarial có scope gate, rồi một batch finding từ Medium trở lên sang `verifier` khác provider |
 | `commit-changes` | `implementer` | Gom commit theo ý định trong owned scope, quét secret (nội dung đã stage và dải commit), kiểm return code, trả candidate `base..head`; chỉ push khi brief cấp |
 | `prepare-pull-request` | `pr-writer` | Diff `origin/base...origin/head`, quét secret, thân PR gồm Summary/Evidence/Merge Danger và trạng thái push |
-| `ship-pr` | `implementer` | Preflight → merge target → test (đỏ thì dừng) → `review-verify` (mỗi finding Critical/High: sửa / bỏ qua / báo nhầm) → commit → push (khi Main cấp) → PR |
-| `update-documentation` | `doc-writer` | Ba mode init/update/summarize, đọc song song tối đa 5 reader theo số tệp hoặc LOC, kiểm cỡ tệp và link; không viết code |
+| `ship-pr` | `implementer` | Preflight → merge target → test (đỏ thì dừng) → `review-verify` (mỗi finding Critical/High: sửa / bỏ qua / báo nhầm) → kiểm docs/ADR → commit → push (khi Main cấp) → PR |
+| `update-documentation` | `doc-writer` | Ba mode init/update/summarize (init dựng bộ khung AGENTS.md/CLAUDE.md/docs/decisions khi repo chưa có quy ước; update áp luật viết docs và giữ bảng chỉ mục), đọc song song tối đa 5 reader theo số tệp hoặc LOC, kiểm cỡ tệp và link; không viết code |
 | `retro` | `doc-writer` | Mode sprint (metric git: commit, LOC, hotspot, churn; không bịa số, thiếu thì `N/A`) và mode session (đề xuất cải thiện môi trường của agent, xếp theo mức nghiêm trọng) |
 
 Workflow có `team`: `implement-feature` (4), `prepare-pull-request`, `ship-pr` (3 mỗi cái), `code-review`, `brainstorm` (2 mỗi cái), `explore-codebase`, `research`, `update-documentation` (1 mỗi cái). `teamInstructions` ghi tối đa ba vòng review → sửa.
@@ -49,6 +49,7 @@ Chạy bằng `run_workflow` trong sandbox; chi tiết ở [Workflow script](#wo
 - **Handoff 6 ô**: Outcome · Candidate · Scope · Verification · Unknown/risk · Ownership. Worker chỉ đọc bỏ Candidate. Với workflow `.md`, ba mục Kết luận / Kết quả / Kiểm chứng chính là handoff.
 - **Quyền commit và push**: Worker (writer) được commit trong owned scope, chỉ stage đúng path (không `git add -A`), kiểm return code trước khi lấy SHA, không amend SHA đã bàn giao. **Push và mở PR từ xa chỉ khi brief của Main cấp rõ**; `mainInstructions` yêu cầu Main kiểm candidate (`git cat-file -e`, `git show --stat`) và chỉ giao một writer mỗi checkout. Chi tiết (commit gate, proof L1–L3, oracle độc lập) ở `implementer/references/writer-rules.md`.
 - **Bằng chứng**: bug fix và feature có contract cần RED → GREEN (L2); auth, tiền, state machine, security cần thêm MUTATE → RED → RESTORE → GREEN (L3). Expected lấy từ spec/contract/bug report, không lấy từ output hiện tại; cấm nới assertion, xoá/skip test, update snapshot mù. Không tự nghiệm thu.
+- **Plan và docs**: plan/report ghi vào `plans/` là tạm (gitignore). Trước khi đóng plan, quyết định còn hiệu lực sang `docs/decisions/` và doc sai được sửa tại chỗ (`implement-feature` bước 9, `ship-pr` bước 7, dòng *Docs impact* của `plan-changes`); luật viết docs ở `docs-modes.md` và [AGENTS.md](../AGENTS.md#luật-viết-docs). Workflow đọc `AGENTS.md` và bảng docs trước, `CLAUDE.md` là fallback.
 - **Nhãn evidence** (`explorer`): Local / Upstream / Docs (kèm version) / Inference; Unknown là kết quả hợp lệ.
 
 ### Cần quyết định của người dùng

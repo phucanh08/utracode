@@ -15,17 +15,17 @@ team:
 
 Lấy từ handoff; không nêu thì suy từ hiện trạng (chưa có tài liệu → init; có → update) và ghi lựa chọn vào Kết luận. Chỉ hỏi Main khi chọn nhầm mode làm mất việc.
 
-- **init**: repo chưa có hoặc có rất ít tài liệu. Khảo sát, rồi viết tập tài liệu mặc định.
-- **update**: khớp tài liệu với mã hiện tại hoặc thay đổi gần đây.
+- **init**: repo chưa có hoặc có rất ít tài liệu. Khảo sát, rồi dựng bộ khung `AGENTS.md` + `CLAUDE.md` (`@AGENTS.md`) + `docs/` (+ `docs/decisions/`) nếu repo chưa có quy ước docs; có quy ước thì làm theo nó.
+- **update**: khớp tài liệu với mã hiện tại hoặc thay đổi gần đây, áp luật viết docs (integrate-don't-append, one-fact-one-doc, don't-document-logic) và cập nhật bảng chỉ mục khi thêm hoặc xoá doc.
 - **summarize**: làm nhanh, chỉ cập nhật tóm tắt codebase, **không quét toàn bộ** nếu handoff không yêu cầu.
 
 ## Các bước
 
-1. **Ước lượng quy mô**: tệp và LOC theo thư mục (bỏ `.git`, `node_modules`, cache, secret); đếm tệp tài liệu và LOC của chúng. Tìm quy ước và điểm vào mà người đọc sẽ dùng.
+1. **Ước lượng quy mô**: tệp và LOC theo thư mục (bỏ `.git`, `node_modules`, cache, secret); đếm tệp tài liệu và LOC của chúng. Đọc `AGENTS.md` (hoặc `CLAUDE.md`) và bảng chỉ mục docs trước; tìm quy ước và điểm vào mà người đọc sẽ dùng.
 2. **Khảo sát mã** (init, update; summarize chỉ khi cần): repo nhỏ thì lead tự đọc; lớn thì chia vùng thư mục không chồng nhau cho tối đa 4 `explorer` song song, mỗi member chỉ đọc và trả tóm tắt kèm `tệp:dòng`.
 3. **Đọc tài liệu hiện có** (update): 1–3 tệp lead đọc trực tiếp; 4–6 tệp thì 2–3 reader; ≥7 tệp thì 4–5 reader, **tối đa 5**, chia theo LOC, không chồng tệp. Reader trả mục đích, mục chính và chỗ nghi lỗi thời. Reader là Worker con của lead (tầng 2), không tạo thêm Worker.
 4. **Viết hoặc sửa tài liệu** từ phần đã đối chiếu: điều kiện tiên quyết, lỗi thường gặp, ví dụ đại diện. Sửa hoặc xóa nội dung sai, không chỉ thêm. Dùng thuật ngữ của repo và dẫn tới tài liệu sẵn có thay vì lặp lại. Thiếu thông tin thì ghi chỗ trống, không bịa.
-5. **Kiểm cỡ tệp**: `wc -l` các tệp tài liệu so với ngưỡng (`docs.maxLoc` của repo, mặc định 800). Tệp vượt thì tách theo chủ đề nếu rõ ràng; không thì báo `[CẦN QUYẾT ĐỊNH]` (tách hay giữ).
+5. **Kiểm cỡ tệp**: `wc -l` các tệp tài liệu so với ngưỡng (`docs.maxLoc` của repo, mặc định 800; `AGENTS.md` ≤150 dòng). Tệp vượt thì tách theo chủ đề nếu rõ ràng; không thì báo `[CẦN QUYẾT ĐỊNH]` (tách hay giữ).
 6. **Validate**: link và neo nội bộ, đường dẫn mã, tên hàm, khóa cấu hình được nhắc, lệnh mẫu (chạy nếu an toàn). Repo có script kiểm tài liệu thì chạy nó. Dán output; cảnh báo không chặn nhưng phải ghi lại.
 7. Commit chỉ khi brief cấp quyền: stage đúng path của tài liệu, không `git add -A`, không push.
 

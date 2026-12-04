@@ -13,7 +13,7 @@ Brief gắn vào mục **Kết quả** của handoff 6 ô (trinh sát chỉ đ�
 
 - Loại repo, ngôn ngữ/runtime, framework phát hiện được:
 - Package, service, tool liên quan; version xác định được (từ artifact hoặc binary):
-- Ràng buộc quan trọng (từ `CLAUDE.md`, README):
+- Ràng buộc quan trọng (từ `AGENTS.md` hoặc `CLAUDE.md`, README):
 
 ## 3. Local
 

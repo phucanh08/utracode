@@ -14,7 +14,7 @@ Planner chỉ đọc, không sửa code. Mẫu và chi tiết: `read_agent_refer
 3. **Chẻ lát dọc**: mỗi item cắt trọn một đường tới hành vi quan sát được, có test seam và done evidence, kèm blocking edge có nguyên nhân cụ thể. Refactor diện rộng thì xếp expand → migrate theo đợt → contract. Ghi dòng Chẻ cho từng item.
 4. **Now/Next/Later + writer lease**: mỗi checkout tối đa một writer. Việc song song chỉ đọc, hoặc chạy trên worktree riêng với scope không giao nhau và contract interface đã chốt. Không có worktree thì ghi là xếp hàng.
 5. **Cổng duyệt**: plan có **≥3 item** hoặc item **chạm boundary** thì kết thúc bằng `[CẦN QUYẾT ĐỊNH]` (độ chẻ, cạnh phụ thuộc, test seam, mức scope nếu chưa chọn). Chưa giao writer trước khi người dùng duyệt; item chỉ đọc chạy trước được. Dưới ngưỡng thì gửi plan, không chờ.
-6. Ghi **trigger replan** cụ thể cho plan này (bằng chứng nào đổi thứ tự).
+6. Ghi **trigger replan** cụ thể cho plan này (bằng chứng nào đổi thứ tự). Ghi dòng **Docs impact** (doc cần sửa, quyết định nào sẽ thành ADR) để người triển khai không quên bước đóng plan.
 
 ## Kết luận và bàn giao
 

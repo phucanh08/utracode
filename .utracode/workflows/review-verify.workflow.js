@@ -167,7 +167,7 @@ const reviewerOptions = { provider: reviewer?.provider, model: reviewer?.model, 
 const refsHint = `Cần chi tiết thì gọi read_agent_reference với agent "code-reviewer".`;
 const jobs = {
   quality: () => agent(
-    `Trục CHẤT LƯỢNG (tách khỏi Spec và adversarial, không bàn về yêu cầu). Rà soát phạm vi sau và trả findings có ID duy nhất. Đối chiếu chuẩn của repo trước (CODING_STANDARDS, CONTRIBUTING, CLAUDE.md, lint), sau đó smell baseline của Fowler: chuẩn repo thắng, smell chỉ là judgement call và không quá Low trừ khi che lỗi hành vi có bằng chứng. ${refsHint} (smell-baseline.md). Workflow sẽ giao batch cho verifier sau bước này.\n${scope}`,
+    `Trục CHẤT LƯỢNG (tách khỏi Spec và adversarial, không bàn về yêu cầu). Rà soát phạm vi sau và trả findings có ID duy nhất. Đối chiếu chuẩn của repo trước (CODING_STANDARDS, CONTRIBUTING, AGENTS.md hoặc CLAUDE.md, lint), sau đó smell baseline của Fowler: chuẩn repo thắng, smell chỉ là judgement call và không quá Low trừ khi che lỗi hành vi có bằng chứng. ${refsHint} (smell-baseline.md). Workflow sẽ giao batch cho verifier sau bước này.\n${scope}`,
     { ...reviewerOptions, label: "Review diff", schema: findingsSchema, includeProvider: true },
   ),
 };

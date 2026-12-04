@@ -17,18 +17,18 @@ Mode lấy từ handoff (`sprint`, `session` hoặc `cơ chế`); không nêu th
 2. Chạy lệnh git thật và giữ output: số commit và commit theo ngày, LOC thêm/xóa/ròng (`git log --numstat`), hotspot (10 tệp đổi nhiều nhất), phân bố loại commit theo conventional commits, số ngày có commit, số tác giả, tỷ lệ tệp test trong tổng tệp đổi. Lệnh trả rỗng thì ghi `0` hoặc `N/A`.
 3. Tính chỉ số dẫn xuất, **ghi công thức**: commit/ngày, ngày hoạt động, churn = (thêm + xóa) / max(ròng, 1), tỷ lệ test. Chỉ số cần `gh` (issue đóng) hoặc `plans/` mà không có thì `N/A`. Plan completion lấy từ checkbox `- [x]` / `- [ ]` của các plan sửa trong kỳ nếu có.
 4. Nhận xét có số dẫn chứng: hotspot (tệp xuất hiện trong >30% commit), churn >3 lần ròng, tỷ lệ test thấp, loại commit lệch. 3–5 khuyến nghị cụ thể từ **dữ liệu thực**, không từ cảm tính. Số liệu kể cả `N/A` phải truy được về lệnh đã chạy.
-5. Ghi báo cáo `plans/reports/retro-<yymmdd>-<slug>.md` (dưới ~200 dòng): Velocity, Code Health, Commit Distribution, Hotspots, (Per author nếu yêu cầu), Plan, Khuyến nghị, Lệnh đã chạy.
+5. Ghi báo cáo `plans/reports/retro-<yymmdd>-<slug>.md` (tạm, thường gitignore; dưới ~200 dòng; kết luận bền vững chuyển sang docs của repo): Velocity, Code Health, Commit Distribution, Hotspots, (Per author nếu yêu cầu), Plan, Khuyến nghị, Lệnh đã chạy.
 
 ## Mode session
 
 Mục tiêu: đề xuất cải thiện **môi trường** của agent (tệp hướng dẫn, check, công cụ) để các lần sau chạy tốt hơn, không đánh giá con người.
 
-1. Đọc nguồn gốc của phiên Main chỉ định: log phiên, handoff, hội thoại, các commit và `git diff`. Không nêu thì dùng phiên hiện tại (Main đưa tóm tắt hoặc đường dẫn log/commit trong brief). Không có nguồn đọc được thì dừng báo, không suy diễn.
+1. Đọc `AGENTS.md` và bảng chỉ mục docs của repo trước, rồi nguồn gốc của phiên Main chỉ định: log phiên, handoff, hội thoại, các commit và `git diff`. Không nêu thì dùng phiên hiện tại (Main đưa tóm tắt hoặc đường dẫn log/commit trong brief). Không có nguồn đọc được thì dừng báo, không suy diễn.
 2. Tìm ứng viên cải thiện theo các nhóm; mỗi nhóm chỉ ghi khi có **bằng chứng trong phiên** (trích đoạn hoặc bước cụ thể):
-   - **Điều hướng**: mất lâu để tìm đúng tệp, phụ thuộc ẩn giữa các tệp → thêm con trỏ điều hướng (trong `CLAUDE.md`/`AGENTS.md`, chỉ trỏ tới tài liệu).
+   - **Điều hướng**: mất lâu để tìm đúng tệp, phụ thuộc ẩn giữa các tệp → thêm con trỏ điều hướng (trong `AGENTS.md`, hoặc `CLAUDE.md` nếu repo chưa có; chỉ trỏ tới tài liệu).
    - **Automated check**: agent mắc lỗi mà lint/typecheck/test/hook bắt được. Đọc lệnh check hiện có của repo trước (script `lint`/`check`, CI); check đã có nhưng chưa nối hoặc hỏng mới là phát hiện, đừng làm lại. Repo hoàn toàn không có guardrail (không hook, không CI chạy lint/typecheck/test) cũng là phát hiện.
    - **Coding standard**: reviewer không bắt được lỗi. **Phân loại trước**: lỗi *cơ học* (mẫu cú pháp cố định, API bị cấm, hình dạng import, vị trí tệp) → check tất định (rule lint riêng, hook, CI), mặc định xây check thay vì viết rule; lỗi *phán đoán* (nhất quán xuyên tệp, "khớp phong cách xung quanh") → coding standard cho reviewer. Reviewer chịu ít áp lực ngữ cảnh hơn implementer nên áp tiêu chuẩn ở review.
-   - **Steering file**: `CLAUDE.md`/`AGENTS.md` quá lớn (kể cả cấp người dùng) → chuyển bớt sang coding standard hoặc check; chỉ giữ con trỏ.
+   - **Steering file**: `AGENTS.md`/`CLAUDE.md` quá lớn (kể cả cấp người dùng) → chuyển bớt sang coding standard hoặc check; chỉ giữ con trỏ.
    - **Tool economy**: lệnh/MCP/CLI tốn token (đọc cả tệp lớn, đầu ra dài) → gợi ý thu gọn.
    - **No-op**: chỉ dẫn trong steering file không đổi hành vi của agent → xóa.
    - **Quyền truy cập thông tin**: thiếu thông tin quyết định (log dev server, quyền đọc dịch vụ bên thứ ba) → gợi ý mở đường truy cập.

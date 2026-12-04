@@ -15,7 +15,7 @@ team:
 
 ## Nguồn
 
-Chỉ nguồn gốc: docs chính thức, mã nguồn (repo gốc, tag đúng version), spec/RFC, API của chính bên sở hữu, changelog và release notes. Mỗi khẳng định phải lần về nguồn sở hữu nó, không dùng bài viết thứ cấp thay cho nguồn. Bài thứ cấp (blog, Q&A) chỉ dùng làm manh mối tìm nguồn gốc và ghi rõ nếu không xác nhận được. Repo của người dùng là bằng chứng `Local` cho câu hỏi "đang làm gì", không thay cho docs.
+Chỉ nguồn gốc: docs chính thức, mã nguồn (repo gốc, tag đúng version), spec/RFC, API của chính bên sở hữu, changelog và release notes. Mỗi khẳng định phải lần về nguồn sở hữu nó, không dùng bài viết thứ cấp thay cho nguồn. Bài thứ cấp (blog, Q&A) chỉ dùng làm manh mối tìm nguồn gốc và ghi rõ nếu không xác nhận được. Repo của người dùng là bằng chứng `Local` (đọc `AGENTS.md` và bảng chỉ mục docs trước, `CLAUDE.md` là fallback) cho câu hỏi "đang làm gì", không thay cho docs.
 
 ## Các bước
 
@@ -30,7 +30,7 @@ Chỉ nguồn gốc: docs chính thức, mã nguồn (repo gốc, tag đúng ver
    - Khuyến nghị và bước tiếp theo, rủi ro, bẫy thường gặp.
    - Phương pháp: số nguồn, khoảng ngày, từ khóa đã tìm.
    - **Unresolved questions** ở cuối.
-6. **Lưu**: theo yêu cầu, `doc-writer` ghi vào `plans/reports/` của **repo đích** (repo đang làm việc, theo quy ước đặt tên có sẵn; chưa có thì `research-<yymmdd>-<slug>.md`). Ghi xong thì kiểm tệp tồn tại và nội dung khớp bản lead trả; không commit trừ khi brief cho phép.
+6. **Lưu**: theo yêu cầu, `doc-writer` ghi vào `plans/reports/` của **repo đích** (repo đang làm việc, theo quy ước đặt tên có sẵn; chưa có thì `research-<yymmdd>-<slug>.md`). `plans/reports/` là tạm (thường gitignore): kết luận cần bền vững thì chuyển sang docs của repo, không dẫn báo cáo như tài liệu. Ghi xong thì kiểm tệp tồn tại và nội dung khớp bản lead trả; không commit trừ khi brief cho phép.
 
 ## Kết luận và bàn giao
 

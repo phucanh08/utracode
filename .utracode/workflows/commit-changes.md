@@ -19,7 +19,7 @@ Quy tắc commit gate (kiểm unmerged/staged, chỉ stage đúng path, kiểm r
    git diff --cached --name-only | grep -E "\.(env|pem|key|p12)$|credentials\.json|secrets\.json"
    ```
    Có khớp thật (không phải tên biến như `tokenCount`) thì `BLOCKED`: `git restore --staged <path-nhóm>` (chỉ path vừa stage), không đưa giá trị vào commit hay báo cáo. Scanner lỗi cũng là `BLOCKED`.
-5. **Quality gate một lần** trước commit đầu bằng lệnh fast/unit trong brief hoặc `CLAUDE.md`. Không có lệnh hoặc không chạy được thì ghi `skipped` kèm lý do. Không chạy lane độc quyền (port, DB, full suite) nếu brief chưa cấp.
+5. **Quality gate một lần** trước commit đầu bằng lệnh fast/unit trong brief hoặc `AGENTS.md` (hoặc `CLAUDE.md`). Không có lệnh hoặc không chạy được thì ghi `skipped` kèm lý do. Không chạy lane độc quyền (port, DB, full suite) nếu brief chưa cấp.
 6. **Commit từng nhóm**: (đã stage và quét ở bước 4) `git commit -m "type(scope): chủ đề" -m "vì sao nhóm này đi cùng"` → kiểm `rc` → `git show --stat HEAD` chỉ chứa path hợp lệ. Lặp cho nhóm tiếp.
 7. **Quét dải commit** (bắt buộc cả khi cây đã sạch và không có commit mới, vì commit trước đó chưa chắc được quét): `git log -p "$base"..HEAD | grep -nE "<mẫu ở bước 4>"` và quét từng commit, không chỉ diff gộp (secret thêm rồi xoá vẫn nằm trong lịch sử). Khớp thật thì `BLOCKED`, không push.
 8. **Chốt candidate**: `git merge-base --is-ancestor "$base" HEAD`, `git log --oneline "$base"..HEAD`, `git diff --stat "$base" HEAD`.
