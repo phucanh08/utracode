@@ -11,7 +11,7 @@ import { modelSelection, type AgentModelDefaults } from "./shared/library.ts";
 import { createLibrary, registerLibraryRpc, type Library } from "./server/library/index.ts";
 import { guideBody, type Guide } from "./server/library/workflows.ts";
 import { clearPendingMessages, findMessageReceipts, notifyAgent, pendingMessageIds } from "./server/notify.ts";
-import { createWorkerModelResolver, isModelLimitError } from "./server/worker-model.ts";
+import { createWorkerModelResolver, enabledProviders, isModelLimitError } from "./server/worker-model.ts";
 import { markInterruptedRuns, pruneRuns } from "./server/workflow/run-store.ts";
 import { canRunWorkflow, defineReadWorkflowResultTool, defineRunWorkflowTool, type WorkflowRunState } from "./server/workflow/tool.ts";
 import { agentProfiles, delegationInstructions, maxWorkerDepth, modeIds, readAgentReferenceToolName, teamInstructions, withToolRestrictions, worker, workerDepthKey, workerHandoff, workerSelection, workerSystemPrompt, withReferenceList, workerToolName, workflowMaker } from "./shared/profiles.ts";
@@ -42,6 +42,13 @@ Khi tin [UtraCode] báo cần quyết định: (a) kết quả script có status
 Tự trả lời trực tiếp khi người dùng chỉ hỏi đáp, trao đổi ngắn, hoặc yêu cầu Main tự làm. Khi người dùng chỉ yêu cầu tìm hoặc chọn workflow, chỉ dùng ${workflowMakerToolName}. Khi WorkFlow Maker chưa trả kết quả, kiểm tra trạng thái và quyền đang chờ của agent đó. Nếu WorkFlow Maker hỏi lại, trả lời nếu đã có thông tin, hoặc hỏi người dùng.
 
 ${workerSelection}`;
+
+// Một dòng ngắn khi có provider đang tạm tắt để Main và Worker không chọn nhầm.
+function providerNotice(disabled: readonly string[]) {
+  if (!disabled.length) return;
+  const enabled = enabledProviders(disabled);
+  return `Provider đang tạm tắt: ${disabled.join(", ")}. Chỉ dùng ${enabled.join(", ")}; không truyền provider hoặc model của provider tắt (sẽ báo lỗi), và để agent có mặc định tự chuyển provider.`;
+}
 
 type ToolContext = Parameters<Parameters<typeof defineAgentTool>[0]["execute"]>[1];
 type ChildHandle = Awaited<ReturnType<ToolContext["paseo"]["agents"]["create"]>>;
@@ -537,9 +544,9 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
 export default function contribute(server: PluginServerContext) {
   const controller = new AbortController();
   setMaxListeners(0, controller.signal);
-  const resolveWorkerModel = createWorkerModelResolver();
-  const { restore, notifyParentWhenDone, runsForWorker } = createNotificationWatchers(controller.signal, resolveWorkerModel);
   const library = createLibrary();
+  const resolveWorkerModel = createWorkerModelResolver({ disabledProviders: () => library.settings.disabledProviders() });
+  const { restore, notifyParentWhenDone, runsForWorker } = createNotificationWatchers(controller.signal, resolveWorkerModel);
   registerLibraryRpc(server, library);
   const createWorkflowMaker = defineWorkflowMakerTool(notifyParentWhenDone, resolveWorkerModel, library);
   const createWorker = defineWorkerTool(notifyParentWhenDone, resolveWorkerModel, library);
@@ -613,6 +620,7 @@ export default function contribute(server: PluginServerContext) {
     restore(paseo);
     if (request.purpose !== "interactive") return;
 
+    const disabledNotice = providerNotice(await library.settings.disabledProviders().catch(() => []));
     const tools = [...request.tools, readWorkflow, readAgentReference];
     if (request.workspaceId && canRunWorkflow(request.metadata)) tools.push(runWorkflow, readWorkflowResult);
     const depth = request.metadata[workerDepthKey];
@@ -625,6 +633,7 @@ export default function contribute(server: PluginServerContext) {
         appendSystemPrompt: [
           ...(request.appendSystemPrompt ?? []),
           mainInstructions,
+          ...(disabledNotice ? [disabledNotice] : []),
         ],
       };
     }
@@ -634,7 +643,7 @@ export default function contribute(server: PluginServerContext) {
       : `Bạn là Worker tầng ${depth}. ${delegationInstructions}`;
     return {
       ...request,
-      appendSystemPrompt: [...(request.appendSystemPrompt ?? []), instructions],
+      appendSystemPrompt: [...(request.appendSystemPrompt ?? []), instructions, ...(disabledNotice ? [disabledNotice] : [])],
       tools: depth < maxWorkerDepth ? [...tools, createWorker] : tools,
     };
   });

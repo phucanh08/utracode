@@ -104,7 +104,8 @@ const explicitProvider = (selection) => {
 const fixer = args?.fixer;
 const verifier = args?.verifier;
 const fixerProvider = explicitProvider(fixer);
-if (fixerProvider && fixerProvider === explicitProvider(verifier)) throw new Error("Chọn provider khác bên sửa cho verifier.");
+// Hai provider chọn rõ trùng nhau chỉ bị chặn khi còn ≥2 provider bật; còn đúng một provider thì runtime cho cùng provider khác model và gắn sameProviderVerification.
+if (enabledProviders.length > 1 && fixerProvider && fixerProvider === explicitProvider(verifier)) throw new Error("Chọn provider khác bên sửa cho verifier.");
 
 const decisionsFor = (prefix) => {
   const entries = Object.entries(decisions ?? {}).filter(([id]) => id.startsWith(prefix));
@@ -200,6 +201,7 @@ const level = baseline.sensitive ? "L3 (RED→GREEN rồi MUTATE→RED→RESTORE
 const attempts = [];
 let accepted;
 let fixerProviderUsed;
+let fixerModelUsed;
 for (let number = 1; number <= maxAttempts && !accepted; number++) {
   const history = attempts.length
     ? `\nCác lần sửa trước đã thất bại (không lặp lại cách đó):\n${attempts.map((item, index) => `Lần ${index + 1}: ${item.failure || item.summary}${item.sha ? ` (đã commit ${item.sha}, đừng giả định nó đúng)` : ""}`).join("\n")}`
@@ -226,6 +228,7 @@ for (let number = 1; number <= maxAttempts && !accepted; number++) {
   }
   const { provider, value } = result;
   fixerProviderUsed = provider;
+  fixerModelUsed = result.model;
   if (value.status === "blocked") {
     return needsDecision(
       [{ id: "fix-boundary", question: value.question || "Bản sửa chạm boundary chưa có quyết định." }],
@@ -277,7 +280,7 @@ const verification = await agent(
   `5. Chạy kiểm tra liên quan khác của repo (typecheck/test) nếu có và rẻ.\n` +
   `verdict=pass chỉ khi mọi kiểm tra trên đạt; fail khi có kiểm tra đỏ; uncertain khi không chạy được. Không dùng "chắc là".`,
   { ...select(verifier), agentType: "verifier", label: "Verify chéo", phase: "Verify chéo", schema: verifySchema,
-    excludedProvider: fixerProviderUsed, includeProvider: true },
+    excludedProvider: fixerProviderUsed, excludedModel: fixerModelUsed, includeProvider: true },
 );
 const verified = verification?.value;
 const sameProvider = verification && verification.provider === fixerProviderUsed;

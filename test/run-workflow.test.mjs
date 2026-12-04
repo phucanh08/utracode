@@ -1913,7 +1913,7 @@ test('chained resume preserves duplicate occurrences and fallback token savings,
   const original = await completed(await start());
   const expected = {
     first: 'duplicate 1', second: 'duplicate 2',
-    fallback: { provider: 'codex', value: 'fallback result' }, recovered: null, spent: 23,
+    fallback: { provider: 'codex', model: 'gpt-6.2-sol', value: 'fallback result' }, recovered: null, spent: 23,
   };
   assert.deepEqual(original.value, expected);
   const originalSteps = await readSteps(original.id);
@@ -3009,4 +3009,215 @@ test('review fixes: predict-change normalises debate keys and always asks someth
   const silent = predictFake({ personas: Object.fromEntries(['architecture', 'security', 'performance'].map((id) => [id, persona(id, { evaluable: false, missing: '' })])) });
   const stopped = await run(silent, '', { workflow, args: { proposal: 'x' } });
   assert.ok(stopped.value.questions.length >= 1);
+});
+
+// ---- P6b: provider tạm tắt (D9) ----
+const codexOff = () => ['codex'];
+const opusModel = 'claude-opus-5-5';
+const sonnetModel = 'claude-sonnet-5-5';
+
+// Bật/tắt qua tệp cấu hình của host (cùng nơi Settings ghi), rồi dọn để các test khác không bị ảnh hưởng.
+async function withDisabled(t, providers) {
+  const library = createLibrary();
+  await library.settings.saveDisabledProviders(providers);
+  t.after(() => library.settings.saveDisabledProviders([]));
+  return library;
+}
+
+test('P6b: a default provider that is disabled switches to the other provider for create_worker, with a notice; enabling restores it', async (t) => {
+  const library = await withDisabled(t, ['codex']);
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const switched = await execute(hooks, fake, main, 'create_worker', { title: 'V', task: 'Kiểm.', agent: 'verifier' });
+  assert.ok(!switched.isError, switched.text);
+  assert.match(fake.children[0].request.config.provider, /^claude\//);
+  assert.match(switched.text, /Đã dùng claude\/\S+ thay cho codex\/gpt-6\.2-sol vì provider codex đang tạm tắt/);
+
+  await library.settings.saveDisabledProviders([]);
+  const restored = await execute(hooks, fake, main, 'create_worker', { title: 'V2', task: 'Kiểm.', agent: 'verifier' });
+  assert.ok(!restored.isError, restored.text);
+  assert.equal(fake.children[1].request.config.provider, 'codex/gpt-6.2-sol');
+  assert.doesNotMatch(restored.text, /tạm tắt/);
+});
+
+test('P6b: an explicit disabled provider or model is an error that lists the valid choices (create_worker and create_workflow_maker)', async (t) => {
+  await withDisabled(t, ['codex']);
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  for (const [name, input] of [
+    ['create_worker', { title: 'W', task: 'x', agent: 'verifier', ...codexSelection }],
+    ['create_worker', { title: 'W', task: 'x', agent: 'verifier', model: 'codex/gpt-6.2-sol', effort: 'low' }],
+    ['create_worker', { title: 'W', task: 'x', provider: 'codex', model: 'gpt-6.2-sol', effort: 'low' }],
+    ['create_workflow_maker', { task: 'x', ...codexSelection }],
+  ]) {
+    const result = await execute(hooks, fake, main, name, input);
+    assert.equal(result.isError, true, name);
+    assert.match(result.text, /Provider "codex" đang tạm tắt/, name);
+    assert.match(result.text, /Chọn provider khác \(claude\)/, name);
+    assert.match(result.text, /list_models/, name);
+  }
+  assert.equal(fake.children.length, 0);
+  // Model chọn rõ của provider còn bật vẫn chạy.
+  const ok = await execute(hooks, fake, main, 'create_worker', { title: 'W', task: 'x', agent: 'verifier', ...claudeSelection });
+  assert.ok(!ok.isError, ok.text);
+});
+
+test('P6b: create_workflow_maker with a disabled default provider switches provider and says so', async (t) => {
+  await withDisabled(t, ['claude']);
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const result = await execute(hooks, fake, main, 'create_workflow_maker', { task: 'Tìm workflow.' });
+  assert.ok(!result.isError, result.text);
+  assert.match(fake.children[0].request.config.provider, /^codex\//);
+  assert.match(result.text, /thay cho claude\/claude-sonnet-5-5 vì provider claude đang tạm tắt/);
+});
+
+test('P6b: agent() in a script switches a disabled default provider and rejects an explicit disabled one', async () => {
+  const fake = fakePaseo();
+  const log = await run(fake, `
+    const viaDefault = await agent("a", { agentType: "verifier", includeProvider: true });
+    const explicit = await agent("b", { agentType: "verifier", provider: "codex", model: "gpt-6.2-sol", effort: "low" });
+    const qualified = await agent("c", { agentType: "verifier", model: "codex/gpt-6.2-sol", effort: "low" });
+    return { viaDefault, explicit, qualified, enabledProviders };
+  `, { disabledProviders: codexOff });
+  assert.equal(log.value.viaDefault.provider, 'claude');
+  assert.equal(log.value.explicit, null);
+  assert.equal(log.value.qualified, null);
+  assert.deepEqual(log.value.enabledProviders, ['claude']);
+  assert.deepEqual(fake.children.map(({ request }) => request.config.provider.split('/')[0]), ['claude']);
+  assert.match(fake.notifications[0].text, /Provider "codex" đang tạm tắt/);
+  assert.match(fake.notifications[0].text, /thay cho codex\/gpt-6\.2-sol vì provider codex đang tạm tắt/);
+
+  // Bật lại: mặc định của verifier là codex như cũ và script thấy cả hai provider.
+  const back = fakePaseo();
+  const restored = await run(back, `return { r: await agent("a", { agentType: "verifier", includeProvider: true }), enabledProviders };`,
+    { disabledProviders: () => [] });
+  assert.equal(restored.value.r.provider, 'codex');
+  assert.deepEqual(restored.value.enabledProviders, ['codex', 'claude']);
+});
+
+test('P6b: tắt hết provider thì bị bỏ qua ở runtime (không khoá plugin)', async () => {
+  const fake = fakePaseo();
+  const result = await run(fake, `return { r: await agent("a", { agentType: "verifier", includeProvider: true }), enabledProviders };`,
+    { disabledProviders: () => ['codex', 'claude'] });
+  assert.equal(result.value.r.provider, 'codex');
+  assert.deepEqual(result.value.enabledProviders, ['codex', 'claude']);
+});
+
+test('P6b: review-verify with codex disabled verifies on the same provider with a different model and flags it; enabling restores cross-provider', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  const finding = { id: 'F1', severity: 'High', location: 'fixture.js', issue: 'Issue', evidence: 'Diff' };
+  const make = () => fakePaseo({
+    waitForFinish({ title }) {
+      const response = title === 'Review diff' ? { findings: [finding] }
+        : { verdicts: [{ id: 'F1', verdict: 'confirmed', evidence: 'Đã kiểm chứng' }] };
+      return { status: 'idle', lastMessage: JSON.stringify(response) };
+    },
+  });
+
+  const off = make();
+  const disabledRun = await run(off, '', { workflow, args: { scope: 'Phạm vi cố định' }, disabledProviders: codexOff });
+  assert.deepEqual(off.children.map(({ request }) => request.config.provider), [`claude/${opusModel}`, `claude/${sonnetModel}`]);
+  assert.equal(disabledRun.value.verification, 'Kiểm chứng cùng provider (claude): provider khác không khả dụng.');
+  assert.match(off.notifications[0].text, /sameProviderVerification: .*cùng provider claude, model claude-sonnet-5-5 \(bên tạo kết quả dùng claude-opus-5-5\)/);
+
+  // Reviewer và verifier chọn rõ cùng provider: chỉ được phép khi còn một provider, và model phải khác.
+  const pinned = make();
+  const both = { reviewer: { provider: 'claude', model: opusModel, effort: 'high' }, verifier: { provider: 'claude', model: sonnetModel, effort: 'high' } };
+  const allowed = await run(pinned, '', { workflow, args: { scope: 'Phạm vi cố định', ...both }, disabledProviders: codexOff });
+  assert.equal(allowed.error, undefined);
+  assert.deepEqual(pinned.children.map(({ request }) => request.config.provider), [`claude/${opusModel}`, `claude/${sonnetModel}`]);
+  assert.equal(allowed.value.verification, 'Kiểm chứng cùng provider (claude): provider khác không khả dụng.');
+  assert.match(pinned.notifications[0].text, /sameProviderVerification/);
+
+  // Cùng provider, cùng model: không có "khác model" nên verifier bị từ chối, không chạy lén.
+  const sameModel = make();
+  const same = await run(sameModel, '', { workflow, disabledProviders: codexOff,
+    args: { scope: 'Phạm vi cố định', reviewer: both.reviewer, verifier: { ...both.verifier, model: opusModel } } });
+  assert.equal(sameModel.children.length, 1);
+  assert.match(same.value.adjudication[0].reason, /chưa kiểm chứng/i);
+  assert.match(sameModel.notifications[0].text, /phải dùng model khác bên tạo kết quả/);
+
+  // Bật lại: hai provider chọn rõ trùng nhau lại là lỗi, và mặc định quay về cross-provider.
+  const rejected = await run(make(), '', { workflow, args: { scope: 'Phạm vi cố định', ...both }, disabledProviders: () => [] });
+  assert.match(rejected.error, /provider khác reviewer/);
+  const on = make();
+  const normal = await run(on, '', { workflow, args: { scope: 'Phạm vi cố định' }, disabledProviders: () => [] });
+  assert.deepEqual(on.children.map(({ request }) => request.config.provider), [`claude/${opusModel}`, 'codex/gpt-6.2-sol']);
+  assert.equal(normal.value.verification, undefined);
+  assert.doesNotMatch(on.notifications[0].text, /sameProviderVerification/);
+});
+
+test('P6b: fix-bug with codex disabled verifies on the same provider with a different model than the fixer, and re-enabling brings back the provider error', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:fix-bug' });
+  const off = fixBugFake();
+  const result = await run(off, '', { workflow, args: fixArgs, disabledProviders: codexOff });
+  const fixer = off.children.find(({ request }) => request.title.startsWith('Sửa lần')).request.config.provider;
+  const verify = off.children.find(({ request }) => request.title === 'Verify chéo').request.config.provider;
+  assert.equal(fixer, `claude/${sonnetModel}`);
+  assert.equal(verify, `claude/${opusModel}`);
+  assert.ok(result.value.unknownRisk.some((risk) => /Verify cùng provider \(claude\)/.test(risk)));
+  assert.match(off.notifications[0].text, /sameProviderVerification/);
+
+  const claudeBoth = { fixer: { provider: 'claude', model: sonnetModel, effort: 'medium' }, verifier: { provider: 'claude', model: opusModel, effort: 'high' } };
+  const pinned = await run(fixBugFake(), '', { workflow, args: { ...fixArgs, ...claudeBoth }, disabledProviders: codexOff });
+  assert.equal(pinned.error, undefined);
+  const back = await run(fixBugFake(), '', { workflow, args: { ...fixArgs, ...claudeBoth }, disabledProviders: () => [] });
+  assert.match(back.error, /provider khác bên sửa/);
+});
+
+test('P6b: the P6 scripts security-audit, plan-redteam and implement-verify accept same-provider explicit pairs only while one provider is on', async () => {
+  const pairs = {
+    'utracode:security-audit': { scanner: { provider: 'claude', model: opusModel, effort: 'high' }, verifier: { provider: 'claude', model: sonnetModel, effort: 'high' } },
+    'utracode:plan-redteam': { reviewer: { provider: 'claude', model: opusModel, effort: 'high' }, verifier: { provider: 'claude', model: sonnetModel, effort: 'high' } },
+    'utracode:implement-verify': { implementer: { provider: 'claude', model: sonnetModel, effort: 'medium' }, tester: { provider: 'claude', model: opusModel, effort: 'high' }, reviewer: { provider: 'claude', model: opusModel, effort: 'high' } },
+  };
+  const needed = {
+    'utracode:security-audit': { scope: 'src/' },
+    'utracode:plan-redteam': { plan: 'Plan ngắn.' },
+    'utracode:implement-verify': { task: 'Làm X', acceptance: 'Y đúng' },
+  };
+  for (const [name, selections] of Object.entries(pairs)) {
+    const workflow = await loadWorkflow(tmpdir(), { name });
+    const args = { ...needed[name], ...selections };
+    // Hai bên cùng provider bị chặn khi còn ≥2 provider: lỗi nằm trước mọi agent.
+    const enabled = fakePaseo();
+    const blocked = await run(enabled, '', { workflow, args, disabledProviders: () => [] });
+    assert.match(blocked.error ?? '', /Chọn provider khác/, name);
+    assert.equal(enabled.children.length, 0, name);
+    // Còn một provider: không còn lỗi chọn provider ở đầu script (script chạy tiếp tới agent đầu tiên).
+    const disabled = fakePaseo({ waitForFinish: () => ({ status: 'idle', lastMessage: '{}' }) });
+    const passed = await run(disabled, '', { workflow, args, disabledProviders: codexOff });
+    assert.doesNotMatch(passed.error ?? '', /Chọn provider khác/, name);
+  }
+});
+
+test('P6b: Main and Worker instructions carry one line naming disabled providers only while any are disabled', async (t) => {
+  const library = await withDisabled(t, ['codex']);
+  const { hooks } = pluginHooks(t);
+  const promptFor = async (metadata) => {
+    const opened = await hooks.get('agent.open.before')({
+      request: { purpose: 'interactive', workspaceId, tools: [], metadata, cwd: tmpdir() },
+    }, { paseo: fakePaseo().paseo });
+    return (opened.appendSystemPrompt ?? []).join('\n');
+  };
+  const lines = (text) => text.split('\n').filter((line) => line.startsWith('Provider đang tạm tắt'));
+  for (const metadata of [{}, { [workerDepthKey]: 1 }, { [workerDepthKey]: maxWorkerDepth }]) {
+    const found = lines(await promptFor(metadata));
+    assert.equal(found.length, 1, JSON.stringify(metadata));
+    assert.match(found[0], /Provider đang tạm tắt: codex\. Chỉ dùng claude;/);
+  }
+  await library.settings.saveDisabledProviders([]);
+  for (const metadata of [{}, { [workerDepthKey]: 1 }]) assert.equal(lines(await promptFor(metadata)).length, 0);
+});
+
+test('P6b: the runtime resolver ignores a disabled provider for suggestions after a rate limit', async () => {
+  const fake = fakePaseo();
+  const limited = await run(fake, `return await agent("a", { agentType: "verifier" });`, { disabledProviders: codexOff });
+  assert.equal(typeof limited.value, 'string');
+  assert.equal(fake.children.length, 1);
+  assert.match(fake.children[0].request.config.provider, /^claude\//);
 });

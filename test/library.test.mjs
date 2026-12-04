@@ -328,7 +328,7 @@ test('RPC handlers validate through the library and read the repo layer only for
   registerLibraryRpc({ handle: (contract, handler) => void handlers.set(contract.name, { contract, handler }) }, library);
   assert.deepEqual([...handlers.keys()].sort(), [
     'agents.definitions', 'agents.delete', 'agents.get', 'agents.list', 'agents.save',
-    'workflows.delete', 'workflows.get', 'workflows.list', 'workflows.save',
+    'providers.get', 'providers.save', 'workflows.delete', 'workflows.get', 'workflows.list', 'workflows.save',
   ]);
   const paseo = { workspaces: { ref: (id) => ({
     refresh: async () => (id === 'known' ? { workspaceDirectory: cwd } : null),
@@ -448,4 +448,36 @@ test('agent references: files over 128 KiB are rejected', async (t) => {
   await writeReference(join(cwd, '.utracode'), 'big', 'large.md', 'x'.repeat(maxFileBytes + 1));
   assert.equal((await agents.readReference('big', 'small.md', cwd)).text.length, maxFileBytes);
   await assert.rejects(agents.readReference('big', 'large.md', cwd), /vượt giới hạn 128 KiB/);
+});
+
+test('provider settings: disabledProviders is stored on the host, validated and read back through the RPC', async (t) => {
+  const { library, dataDir } = await fixture(t);
+  assert.deepEqual(await library.settings.disabledProviders(), []);
+  assert.deepEqual(await library.settings.saveDisabledProviders(['codex']), ['codex']);
+  assert.equal(JSON.parse(await readFile(join(dataDir, 'settings.json'), 'utf8')).disabledProviders[0], 'codex');
+  // Một instance mới đọc lại từ tệp (cấu hình nằm trên host, không nằm trong bộ nhớ).
+  assert.deepEqual(await createLibrary({ dataDir }).settings.disabledProviders(), ['codex']);
+  // Không tắt được mọi provider, tên lạ hoặc lặp.
+  await assert.rejects(library.settings.saveDisabledProviders(['codex', 'claude']), /ít nhất một provider/);
+  await assert.rejects(library.settings.saveDisabledProviders(['gemini']));
+  assert.deepEqual(await library.settings.saveDisabledProviders(['codex', 'codex']), ['codex']);
+  assert.deepEqual(await library.settings.disabledProviders(), ['codex']);
+
+  const handlers = new Map();
+  registerLibraryRpc({ handle: (contract, handler) => void handlers.set(contract.name, { contract, handler }) }, library);
+  const call = async (name, input) => {
+    const { contract, handler } = handlers.get(name);
+    return contract.output.parse(await handler(contract.input.parse(input), {}));
+  };
+  assert.deepEqual(await call('providers.get', {}), { disabledProviders: ['codex'] });
+  assert.deepEqual(await call('providers.save', { disabledProviders: ['claude'] }), { disabledProviders: ['claude'] });
+  assert.deepEqual(await call('providers.get', {}), { disabledProviders: ['claude'] });
+  assert.throws(() => handlers.get('providers.save').contract.input.parse({ disabledProviders: ['codex', 'claude'] }));
+  assert.deepEqual(await call('providers.save', { disabledProviders: [] }), { disabledProviders: [] });
+
+  // Tệp hỏng hoặc không hợp lệ không khoá plugin: coi như không tắt gì.
+  await writeFile(join(dataDir, 'settings.json'), '{"disabledProviders":["codex","claude"]}');
+  assert.deepEqual(await library.settings.disabledProviders(), []);
+  await writeFile(join(dataDir, 'settings.json'), 'not json');
+  assert.deepEqual(await library.settings.disabledProviders(), []);
 });

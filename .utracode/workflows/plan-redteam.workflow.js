@@ -68,7 +68,8 @@ const explicitProvider = (selection) => {
 const reviewer = args?.reviewer;
 const verifier = args?.verifier;
 const reviewerProvider = explicitProvider(reviewer);
-if (reviewerProvider && reviewerProvider === explicitProvider(verifier)) throw new Error("Chọn provider khác reviewer cho verifier.");
+// Hai provider chọn rõ trùng nhau chỉ bị chặn khi còn ≥2 provider bật; còn đúng một provider thì runtime cho cùng provider khác model và gắn sameProviderVerification.
+if (enabledProviders.length > 1 && reviewerProvider && reviewerProvider === explicitProvider(verifier)) throw new Error("Chọn provider khác reviewer cho verifier.");
 const select = (selection) => ({ provider: selection?.provider, model: selection?.model, effort: selection?.effort });
 
 // Số reviewer: theo số phase (1–2 → 2, 3–5 → 3, ≥6 → 4); plan một tệp không có phase thì theo độ dài.
@@ -106,6 +107,7 @@ const failed = got.filter(({ result }) => !result).map(({ lens }) => lens.id);
 if (failed.length === got.length) return null;
 if (failed.length) log(`Reviewer lỗi hoặc không trả đúng schema: ${failed.join(", ")}; giữ kết quả các reviewer còn lại.`);
 const reviewerProviders = [...new Set(got.filter(({ result }) => result).map(({ result }) => result.provider))];
+const reviewerModels = got.filter(({ result }) => result).map(({ result }) => result.model);
 
 // Gom: ID duy nhất theo reviewer, dedupe (agent rẻ chỉ đánh dấu trùng; lỗi thì dedupe tất định theo vị trí + tiêu đề).
 const all = [];
@@ -178,7 +180,7 @@ if (toVerify.length) {
     `confirmed khi plan thực sự có lỗi như mô tả (kịch bản hỏng khả thi và plan không xử lý); refuted khi plan đã xử lý, kịch bản không khả thi hoặc evidence không có trong plan; uncertain khi chưa đủ bằng chứng.\n${planBlock}\n` +
     JSON.stringify(toVerify.map(({ id, title, severity: level, location, flaw, scenario, evidence }) => ({ id, title, severity: level, location, flaw, scenario, evidence }))),
     { ...select(verifier), agentType: "verifier", label: "Kiểm chứng batch", phase: "Kiểm chứng finding", schema: verdictsSchema,
-      excludedProvider: reviewerProviders[0], includeProvider: true },
+      excludedProvider: reviewerProviders[0], excludedModel: reviewerModels[0], includeProvider: true },
   );
   verification = result?.value ?? null;
   sameProvider = Boolean(result) && reviewerProviders.includes(result.provider);

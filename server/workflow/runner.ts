@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import type { PaseoApi } from "@getpaseo/client";
 import { notifyAgent } from "../notify.ts";
+import { enabledProviders } from "../worker-model.ts";
 import { createAgentPool } from "./agents.ts";
 import { sandboxChildSource } from "./assets.generated.ts";
 import { createRun, runResultLimitBytes, runsRoot, updateRun, writeResult } from "./run-store.ts";
@@ -32,8 +33,10 @@ export type RunOptions = {
   cache?: Parameters<typeof createAgentPool>[0]["cache"];
   resolveAgent?: Parameters<typeof createAgentPool>[0]["resolveAgent"];
   listReferences?: Parameters<typeof createAgentPool>[0]["listReferences"];
+  disabledProviders?: Parameters<typeof createAgentPool>[0]["disabledProviders"];
 };
 
+type SandboxOptions = RunOptions & { enabledProviders: string[] };
 type Outcome = { value: unknown } | { error: string };
 
 // Quy ước D2: script cần người dùng quyết định thì trả { status: "needs_decision", questions: [...] }.
@@ -52,7 +55,7 @@ function clip(text: string, limit: number) {
 }
 
 function executeSandbox(
-  options: RunOptions,
+  options: SandboxOptions,
   signal: AbortSignal,
   getStopMessage: () => string,
   agent: (request: unknown) => Promise<string | object | null>,
@@ -122,7 +125,10 @@ function executeSandbox(
         }
       });
       signal.addEventListener("abort", abort, { once: true });
-      send({ op: "start", source: options.workflow.source, args: options.args ?? null, maxTokens: options.maxTokens });
+      send({
+        op: "start", source: options.workflow.source, args: options.args ?? null, maxTokens: options.maxTokens,
+        enabledProviders: options.enabledProviders,
+      });
     } catch (error) {
       finish({ error: String(error) });
     }
@@ -167,8 +173,10 @@ export async function runWorkflow(options: RunOptions) {
   let outcome: Outcome;
   try {
     const pool = createAgentPool({ ...options, maxTokens, signal, deadline: Date.now() + timeoutMs, log });
+    // Script biết provider nào còn bật để quyết định có kiểm "hai provider phải khác nhau" hay không.
+    const disabled = await Promise.resolve(options.disabledProviders?.()).catch(() => []) ?? [];
     outcome = await executeSandbox(
-      { ...options, maxTokens }, signal, () => stopMessage, pool.request, () => pool.stats().spent, log,
+      { ...options, maxTokens, enabledProviders: enabledProviders(disabled) }, signal, () => stopMessage, pool.request, () => pool.stats().spent, log,
     );
     stop.abort();
     await pool.drain();

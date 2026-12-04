@@ -27,8 +27,10 @@ function bridge(json) {
 function installApi() {
   const post = globalThis.__bridge;
   const args = JSON.parse(globalThis.__args);
+  const enabledProviders = Object.freeze(JSON.parse(globalThis.__enabledProviders));
   delete globalThis.__bridge;
   delete globalThis.__args;
+  delete globalThis.__enabledProviders;
 
   const stringify = JSON.stringify;
   const parse = JSON.parse;
@@ -115,7 +117,7 @@ function installApi() {
   };
 
   Object.assign(globalThis, {
-    args, agent, parallel, pipeline, phase, log, Date: DeterministicDate,
+    args, enabledProviders, agent, parallel, pipeline, phase, log, Date: DeterministicDate,
     budget: Object.freeze({
       spent: () => spent,
       remaining: () => Math.max(0, maxTokens - spent),
@@ -135,11 +137,12 @@ function installApi() {
 }
 
 process.on("disconnect", () => process.exit(0));
-process.once("message", ({ source, args, maxTokens }) => {
+process.once("message", ({ source, args, maxTokens, enabledProviders }) => {
   try {
     const context = vm.createContext(Object.assign(Object.create(null), {
       __bridge: bridge,
       __args: JSON.stringify(args),
+      __enabledProviders: JSON.stringify(Array.isArray(enabledProviders) ? enabledProviders : ["codex", "claude"]),
     }), { codeGeneration: { strings: false, wasm: false } });
     const receive = vm.runInContext(`(${installApi.toString()})()`, context);
     receive(JSON.stringify({ spent: 0, maxTokens }));

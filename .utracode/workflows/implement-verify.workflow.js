@@ -96,8 +96,9 @@ const implementer = args?.implementer;
 const tester = args?.tester;
 const reviewer = args?.reviewer;
 const implementerProvider = explicitProvider(implementer);
-if (implementerProvider && implementerProvider === explicitProvider(tester)) throw new Error("Chọn provider khác implementer cho tester.");
-if (implementerProvider && implementerProvider === explicitProvider(reviewer)) throw new Error("Chọn provider khác implementer cho reviewer.");
+// Hai provider chọn rõ trùng nhau chỉ bị chặn khi còn ≥2 provider bật; còn đúng một provider thì runtime cho cùng provider khác model và gắn sameProviderVerification.
+if (enabledProviders.length > 1 && implementerProvider && implementerProvider === explicitProvider(tester)) throw new Error("Chọn provider khác implementer cho tester.");
+if (enabledProviders.length > 1 && implementerProvider && implementerProvider === explicitProvider(reviewer)) throw new Error("Chọn provider khác implementer cho reviewer.");
 const select = (selection) => ({ provider: selection?.provider, model: selection?.model, effort: selection?.effort });
 const needsDecision = (questions, context) => ({ status: "needs_decision", questions, context });
 const scopeText = scope ? `\nPhạm vi được phép sửa: ${scope}` : "";
@@ -133,6 +134,7 @@ const commands = `Lệnh test: ${check.testCommand || "(chưa rõ, tự tìm tro
 phase("Vòng triển khai");
 const rounds = [];
 let implementerProviderUsed;
+let implementerModelUsed;
 let forceSensitive = "";
 let final;
 for (let round = 1; round <= maxRounds && !final; round++) {
@@ -162,6 +164,7 @@ for (let round = 1; round <= maxRounds && !final; round++) {
     continue;
   }
   implementerProviderUsed = written.provider;
+  implementerModelUsed = written.model;
   const attempt = written.value;
   if (attempt.status === "blocked") {
     return needsDecision(
@@ -190,7 +193,7 @@ for (let round = 1; round <= maxRounds && !final; round++) {
     `Chạy test và typecheck trên commit ${attempt.commit.sha} (HEAD hiện tại phải là nó: git rev-parse HEAD; headSha = kết quả). Không sửa tệp, không commit. ${commands}\n` +
     `Mỗi kiểm tra (name "test" hoặc "typecheck") trả command thật đã chạy, ran, exitCode và output thô (đuôi đủ để thấy kết quả và các lỗi; không rút gọn thành "ok"). Kiểm tra không có lệnh trong repo thì ran=false. Không chạy lane dùng tài nguyên độc quyền ngoài test/typecheck. Che secret thành <REDACTED>.`,
     { ...select(tester), agentType: "verifier", label: `Test vòng ${round}`, phase: "Vòng triển khai", schema: testSchema,
-      excludedProvider: implementerProviderUsed, includeProvider: true },
+      excludedProvider: implementerProviderUsed, excludedModel: implementerModelUsed, includeProvider: true },
   );
   const testSameProvider = Boolean(tested) && tested.provider === implementerProviderUsed;
   const testResult = tested?.value;
@@ -214,7 +217,7 @@ for (let round = 1; round <= maxRounds && !final; round++) {
     (previous?.blockers.length ? `Vòng trước báo các finding sau; xác nhận đã sửa hay chưa, không lặp lại finding đã sửa:\n${previous.blockers.map((f) => `- ${f.id} ${f.location}: ${f.issue}`).join("\n")}\n` : "") +
     `Không sửa tệp. Chi tiết: read_agent_reference agent "code-reviewer".`,
     { ...select(reviewer), agentType: "code-reviewer", label: `Review vòng ${round}`, phase: "Vòng triển khai", schema: reviewSchema,
-      excludedProvider: implementerProviderUsed, includeProvider: true },
+      excludedProvider: implementerProviderUsed, excludedModel: implementerModelUsed, includeProvider: true },
   );
   const reviewSameProvider = Boolean(reviewed) && reviewed.provider === implementerProviderUsed;
   if (!reviewed) {

@@ -100,7 +100,8 @@ const explicitProvider = (selection) => {
 const scanner = args?.scanner;
 const verifier = args?.verifier;
 const scannerProvider = explicitProvider(scanner);
-if (scannerProvider && scannerProvider === explicitProvider(verifier)) throw new Error("Chọn provider khác bên quét cho verifier.");
+// Hai provider chọn rõ trùng nhau chỉ bị chặn khi còn ≥2 provider bật; còn đúng một provider thì runtime cho cùng provider khác model và gắn sameProviderVerification.
+if (enabledProviders.length > 1 && scannerProvider && scannerProvider === explicitProvider(verifier)) throw new Error("Chọn provider khác bên quét cho verifier.");
 const select = (selection) => ({ provider: selection?.provider, model: selection?.model, effort: selection?.effort });
 
 const maxVerified = 40;
@@ -203,6 +204,7 @@ const failedGroups = groupNames.filter((_, index) => !outputs[index]);
 if (failedGroups.length === groupNames.length) return null;
 if (failedGroups.length) log(`Nhóm quét lỗi hoặc không trả đúng schema: ${failedGroups.join(", ")}; giữ kết quả các nhóm còn lại.`);
 const scannerProviders = [...new Set(outputs.filter(Boolean).map(({ provider }) => provider))];
+const scannerModels = outputs.filter(Boolean).map(({ model }) => model);
 
 // Gom: chuẩn hoá về một dạng, che secret, dedupe theo (vị trí, class), giữ severity cao nhất.
 const normalized = [];
@@ -263,7 +265,7 @@ if (toVerify.length) {
     `confirmed khi tái hiện được điều kiện và tác động; refuted khi code không như mô tả (đã có kiểm soát, là placeholder, không tới được); uncertain khi chưa đủ bằng chứng.\n` +
     `HEAD ghim: ${check.head}.\n${JSON.stringify(chunk.map(({ id, severity: level, class: kind, location, issue, evidence }) => ({ id, severity: level, class: kind, location, issue, evidence })))}`,
     { ...select(verifier), agentType: "verifier", label: `Kiểm chứng batch ${index + 1}`, phase: "Kiểm chứng finding", schema: verdictsSchema,
-      excludedProvider: scannerProviders[0], includeProvider: true },
+      excludedProvider: scannerProviders[0], excludedModel: scannerModels[0], includeProvider: true },
   )));
   for (const result of results) {
     if (!result) { verifierFailed = true; continue; }

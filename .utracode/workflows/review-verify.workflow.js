@@ -101,7 +101,8 @@ const explicitProvider = (selection) => {
   return selection?.provider ?? model.match(/^(codex|claude)\/.+$/)?.[1];
 };
 const reviewerProvider = explicitProvider(reviewer);
-if (reviewerProvider && reviewerProvider === explicitProvider(verifier)) {
+// Hai provider chọn rõ trùng nhau chỉ bị chặn khi còn ≥2 provider bật; còn đúng một provider thì runtime cho cùng provider khác model và gắn sameProviderVerification.
+if (enabledProviders.length > 1 && reviewerProvider && reviewerProvider === explicitProvider(verifier)) {
   throw new Error("Chọn provider khác reviewer cho verifier.");
 }
 
@@ -195,6 +196,7 @@ if (qualityFailed) log("Trục chất lượng lỗi hoặc không trả đúng 
 const review = got.quality?.value ?? { findings: [] };
 const reviewerProviders = [got.quality, got.spec, got.adversarial].filter(Boolean).map(({ provider }) => provider);
 const actualReviewerProvider = reviewerProviders[0];
+const actualReviewerModel = [got.quality, got.spec, got.adversarial].filter(Boolean).map(({ model }) => model)[0];
 
 // Ba trục dùng chung một batch verify; ID của spec và adversarial được thêm tiền tố để không đụng ID của trục chất lượng.
 const taken = new Set(review.findings.map(({ id }) => id));
@@ -228,7 +230,7 @@ if (batch.length) {
     `Thử bác bỏ từng finding trong batch dựa trên code và test. Giữ nguyên ID trong verdict. Finding có thể đến từ trục chất lượng, Spec (ID bắt đầu S-) hoặc adversarial (ID bắt đầu A-); kiểm từng cái theo bằng chứng của nó, không xếp hạng giữa các trục.\n${specSource ? `Spec cho finding S-*:\n${specSource}\n` : ""}Phạm vi: ${scope}\n${JSON.stringify(batch)}`,
     { provider: verifier?.provider, model: verifier?.model, effort: verifier?.effort,
       agentType: "verifier", label: "Kiểm chứng batch", phase: "Kiểm chứng finding", schema: verdictsSchema,
-      excludedProvider: actualReviewerProvider, includeProvider: true },
+      excludedProvider: actualReviewerProvider, excludedModel: actualReviewerModel, includeProvider: true },
   );
   verification = verificationResult?.value ?? null;
   // Verifier chỉ chạy cùng provider với reviewer khi bên gọi không chọn rõ provider và provider còn lại không khả dụng.
