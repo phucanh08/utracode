@@ -37,6 +37,7 @@ const preflightSchema = object({
   branchCreated: bool,
   dirtyPaths: strings,
   unmerged: bool,
+  dirtyAfter: strings,
   logPath: string,
   logInsideTree: bool,
   priorLog: string,
@@ -102,11 +103,18 @@ const select = (selection) => ({ provider: selection?.provider, model: selection
 // ---- helpers ----
 const needsDecision = (questions, context) => ({ status: "needs_decision", questions, context });
 const decisionEntries = Object.entries(decisions ?? {}).filter(([id]) => id.startsWith("opt-"));
-const decisionsBlock = decisionEntries.length
-  ? `\nQuyết định của người dùng (đã trả lời cho lần chạy trước):\n${decisionEntries.map(([id, answer]) => `- ${id}: ${String(answer)}`).join("\n")}`
-  : "";
+// Id câu hỏi theo vòng có hậu tố -r<N> (opt-boundary-r3): quyết định chỉ vào prompt từ vòng N trở đi, nên prompt các vòng trước không đổi và vẫn trúng cache khi resume.
+const decisionsFor = (round) => {
+  const applicable = decisionEntries.filter(([id]) => {
+    const at = Number(id.match(/-r(\d+)$/)?.[1]);
+    return Number.isInteger(at) && round >= at;
+  });
+  return applicable.length
+    ? `\nQuyết định của người dùng (đã trả lời cho lần chạy trước):\n${applicable.map(([id, answer]) => `- ${id}: ${String(answer)}`).join("\n")}`
+    : "";
+};
 const scopeText = scope.join(" ");
-const globToRegex = (glob) => new RegExp("^" + glob.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*") + "$");
+const globToRegex = (glob) => new RegExp("^" + glob.replace(/[.+^${}()|\\\[\]]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, ".*") + "$");
 const inScope = (path) => {
   const clean = path.replace(/^"|"$/g, "").replace(/^\.\//, "");
   return scope.some((entry) => {
@@ -147,6 +155,7 @@ const pre = await agent(
   `4. Chạy lệnh đo ĐÚNG HAI LẦN, tuần tự, trên cây hiện tại: ${metricCommand}\n` +
   `   metricRuns = hai phần tử { ran, exitCode, output (đuôi output thô, không rút gọn thành "ok"), value }. value là con số metric lệnh in ra, đúng như in (đơn vị không đổi); nếu lệnh in nhiều số, chọn số của dòng kết quả chính. Không tự tính, không làm tròn.\n` +
   `5. ${guardPart}\n` +
+  `6. Sau bước 4–5 chạy lại git status --porcelain -uall: dirtyAfter = các đường dẫn còn lại (lệnh đo hoặc guard có thể sinh tệp không bị ignore).\n` +
   `Che secret thành <REDACTED>. reason: điều bất thường (rỗng nếu không).`,
   { agentType: "explorer", label: "Preflight", phase: "Preflight", schema: preflightSchema },
 );
@@ -156,6 +165,7 @@ if (!sha40.test(pre.head)) return noRun(`Không đọc được HEAD (${pre.reas
 if (pre.unmerged) return noRun("Đang merge/rebase dở hoặc có path unmerged.");
 if (pre.dirtyPaths.length) return noRun(`Working tree chưa sạch (${pre.dirtyPaths.slice(0, 8).join(", ")}). Commit hoặc dọn rồi chạy mới; vòng tối ưu dùng git restore nên không chạy trên cây bẩn.`);
 if (!pre.branch || protectedBranch.test(pre.branch)) return noRun(`Đang ở ${pre.branch ? `nhánh ${pre.branch}` : "detached HEAD"}: chạy trên nhánh riêng. Tạo nhánh/worktree trước hoặc truyền args.branch để agent tạo nhánh.`);
+if (pre.dirtyAfter.length) return noRun(`Lệnh đo hoặc guard làm bẩn cây (${pre.dirtyAfter.slice(0, 8).join(", ")}): thêm các artifact vào .gitignore hoặc chỉnh lệnh để không ghi vào cây, rồi chạy mới.`);
 if (pre.logInsideTree) return noRun(`args.logPath (${pre.logPath}) nằm trong working tree và không bị ignore: log sẽ làm cây bẩn. Bỏ args.logPath (mặc định nằm trong .git) hoặc đặt ngoài cây.`);
 if (pre.metricRuns.length < 2 || !pre.metricRuns.slice(0, 2).every(measured)) {
   return noRun(`Lệnh đo không chạy được hoặc không cho con số khớp output thô: ${pre.metricRuns.map((run) => `exit ${run.exitCode}, value ${run.value}`).join("; ") || "không có lần đo nào"}.`);
@@ -187,6 +197,7 @@ let freshRounds = 0;
 let roundCost = 0;
 let verifierProvider;
 let remeasureSameProvider = false;
+const logGaps = [];
 let implementerProviderUsed;
 let implementerModelUsed;
 
@@ -211,6 +222,7 @@ const finish = (status, outcome, stoppedBecause, extra = {}) => ({
     ...(remeasureSameProvider ? [`Đo lại cùng provider với implementer (${implementerProviderUsed}): provider khác không khả dụng.`] : []),
     ...(guardCommand ? [] : ["Không có guard: không có kiểm tra hồi quy ngoài metric."]),
     `Log từng vòng: ${logPath} (ngoài working tree).`,
+    ...(logGaps.length ? [`Agent báo chưa ghi được dòng log của vòng ${logGaps.join(", ")}: file log thiếu dòng (bảng vòng trong kết quả vẫn đủ).`] : []),
   ],
   ownership: { state: "released", reason: "Chỉ commit vòng được giữ, không push, cây đã sạch; Main nghiệm thu." },
   ...extra,
@@ -236,7 +248,7 @@ for (let round = 1; round <= iterations; round++) {
   const proposed = await agent(
     `Vòng tối ưu ${round}/${iterations}. Mục tiêu: ${direction === "lower" ? "GIẢM" : "TĂNG"} metric đo bằng \`${metricCommand}\`. Baseline hiện tại: ${baseline}. ` +
     `Phải tốt hơn quá ${minDelta} mới được giữ.${guardCommand ? ` Guard (phải xanh): \`${guardCommand}\`.` : ""}\n` +
-    `Phạm vi được phép sửa (chỉ trong đây): ${scopeText}.${decisionsBlock}\n` +
+    `Phạm vi được phép sửa (chỉ trong đây): ${scopeText}.${decisionsFor(round)}\n` +
     `Log các vòng đã thử (đọc kỹ; KHÔNG lặp lại thay đổi đã thử, kể cả đã discard, và không thử biến thể chỉ đổi tên):\n${history}\n` +
     `Việc của bạn: đưa ra ĐÚNG MỘT thay đổi nguyên tử (một ý, một giả thuyết) trong phạm vi, sửa tệp trực tiếp ở working tree. Quy tắc: ` +
     `(a) KHÔNG commit, không push, không chạy lệnh đo hoặc guard (agent khác đo); ` +
@@ -250,7 +262,7 @@ for (let round = 1; round <= iterations; round++) {
   if (proposed) { implementerProviderUsed = proposed.provider; implementerModelUsed = proposed.model; }
   const change = proposed?.value;
   if (change?.status === "blocked") {
-    return needsDecision([{ id: "opt-boundary", question: change.question || "Thay đổi tiếp theo chạm boundary chưa có quyết định." }], { step: "propose", round, rows });
+    return needsDecision([{ id: `opt-boundary-r${round}`, question: change.question || "Thay đổi tiếp theo chạm boundary chưa có quyết định." }], { step: "propose", round, rows });
   }
   if (change?.status === "no_idea") return stop("no_more_ideas", `Implementer hết ý tưởng mới ở vòng ${round}.`);
   row.change = change?.description ?? "";
@@ -265,13 +277,13 @@ for (let round = 1; round <= iterations; round++) {
   // 2. Đo.
   if (!verdict) {
     const measure = await agent(
-      `Đo metric cho vòng tối ưu ${round}. KHÔNG sửa tệp, không commit, không restore. Chạy ĐÚNG MỘT LẦN trên working tree hiện tại: ${metricCommand}\n` +
+      `Đo metric cho vòng tối ưu ${round} (thay đổi: ${clip(change.description, 200)}; files: ${row.files || "-"}). KHÔNG sửa tệp, không commit, không restore. Chạy ĐÚNG MỘT LẦN trên working tree hiện tại: ${metricCommand}\n` +
       `Trả ran, exitCode, output (đuôi output thô, không rút gọn thành "ok"), value (con số metric lệnh in ra, đúng như in, không tự tính hay làm tròn; nhiều số thì lấy số của dòng kết quả chính). ` +
       `Cũng trả head = git rev-parse HEAD và dirtyPaths = đường dẫn trong git status --porcelain -uall (kể cả untracked). Che secret thành <REDACTED>.`,
       { agentType: "explorer", label: label("đo"), phase: "Vòng tối ưu", schema: measureSchema },
     );
     if (measure && measure.head !== currentHead) {
-      return needsDecision([{ id: "opt-dirty", question: `HEAD đổi từ ${currentHead} sang ${measure.head || "(không rõ)"} trong vòng ${round}: implementer đã commit trái quy tắc. Xử lý thủ công rồi chạy mới.` }], { step: "measure", round, rows });
+      return needsDecision([{ id: `opt-dirty-r${round}`, question: `HEAD đổi từ ${currentHead} sang ${measure.head || "(không rõ)"} trong vòng ${round}: implementer đã commit trái quy tắc. Xử lý thủ công rồi chạy mới.` }], { step: "measure", round, rows });
     }
     dirty = measure?.dirtyPaths ?? [];
     const outside = dirty.map((line) => line.replace(/^\s*\S+\s+/, "")).filter((path) => !inScope(path));
@@ -288,7 +300,7 @@ for (let round = 1; round <= iterations; round++) {
       // 3. Guard chạy trước khi quyết định keep.
       if (guardCommand) {
         const guard = await agent(
-          `Chạy guard cho vòng tối ưu ${round}. KHÔNG sửa tệp. Chạy ĐÚNG MỘT LẦN trên working tree hiện tại: ${guardCommand}\n` +
+          `Chạy guard cho vòng tối ưu ${round} (thay đổi: ${clip(change.description, 200)}; files: ${row.files || "-"}). KHÔNG sửa tệp. Chạy ĐÚNG MỘT LẦN trên working tree hiện tại: ${guardCommand}\n` +
           `Trả ran, exitCode và output (đuôi output thô). Che secret thành <REDACTED>.`,
           { agentType: "explorer", label: label("guard"), phase: "Vòng tối ưu", schema: guardSchema },
         );
@@ -300,7 +312,7 @@ for (let round = 1; round <= iterations; round++) {
     if (!verdict) {
       // 4. Keep cần agent khác đo lại độc lập (không biết số của lần đo trước).
       const remeasured = await agent(
-        `Đo lại độc lập metric của một thay đổi chưa commit trong working tree. KHÔNG sửa tệp, không commit, không restore. Chạy ĐÚNG MỘT LẦN: ${metricCommand}\n` +
+        `Đo lại độc lập metric của một thay đổi chưa commit trong working tree (vòng ${round}: ${clip(change.description, 200)}; files: ${row.files || "-"}). KHÔNG sửa tệp, không commit, không restore. Chạy ĐÚNG MỘT LẦN: ${metricCommand}\n` +
         `Trả ran, exitCode, output (đuôi output thô), value (con số metric lệnh in ra, đúng như in) và head = git rev-parse HEAD. Che secret thành <REDACTED>.`,
         { ...select(verifier), agentType: "verifier", label: label("đo lại"), phase: "Vòng tối ưu", schema: remeasureSchema,
           excludedProvider: implementerProviderUsed, excludedModel: implementerModelUsed, includeProvider: true },
@@ -327,7 +339,7 @@ for (let round = 1; round <= iterations; round++) {
     const restored = await agent(
       `Discard vòng tối ưu ${round}: đưa working tree về đúng HEAD ${currentHead}. Lý do bỏ: ${verdict}\n` +
       `1. Chạy git restore --source=HEAD --staged --worktree -- ${scope.map((entry) => `"${entry}"`).join(" ")} (chỉ phạm vi này). Không dùng git reset --hard, git clean, git checkout -- . hay stash. ` +
-      `File MỚI (untracked) trong phạm vi do vòng này tạo: ${dirty.filter((line) => line.startsWith("??")).map((line) => line.slice(3)).join(", ") || "(không có)"} — xoá từng file bằng rm theo danh sách đó, đừng xoá gì khác.\n` +
+      `File MỚI (untracked) do vòng này tạo: cây sạch lúc bắt đầu vòng nên mọi file untracked (không bị ignore) NẰM TRONG phạm vi (đọc từ git status --porcelain -uall; đã biết: ${dirty.filter((line) => line.startsWith("??")).map((line) => line.slice(3)).join(", ") || "chưa có danh sách"}) là của vòng này: xoá từng file bằng rm. Không xoá file ngoài phạm vi.\n` +
       `2. Chạy git status --porcelain -uall; dirtyPaths = các dòng còn lại (phải rỗng). head = git rev-parse HEAD; restored = true chỉ khi dirtyPaths rỗng và head = ${currentHead}.\n` +
       `3. Ghi log: tạo thư mục cha của "${logPath}" nếu chưa có; nếu file chưa có thì ghi dòng tiêu đề (cột cách nhau bằng TAB): ${logHeader}; rồi THÊM ĐÚNG MỘT dòng sau vào cuối file (các cột cách nhau bằng TAB, không sửa dòng khác): ${logRow({ ...row, decision: "discard" })}\n` +
       `logAppended = true khi đã ghi. Không commit. Lỗi thì ghi vào failure.`,
@@ -335,11 +347,12 @@ for (let round = 1; round <= iterations; round++) {
     );
     if (!restored || !restored.restored || restored.dirtyPaths.length || restored.head !== currentHead) {
       return needsDecision(
-        [{ id: "opt-dirty", question: `Không khôi phục sạch cây sau khi bỏ vòng ${round} (${restored ? `còn ${restored.dirtyPaths.slice(0, 5).join(", ") || "không rõ"}` : "agent restore lỗi"}). Dọn thủ công rồi chạy mới?` }],
+        [{ id: `opt-dirty-r${round}`, question: `Không khôi phục sạch cây sau khi bỏ vòng ${round} (${restored ? `còn ${restored.dirtyPaths.slice(0, 5).join(", ") || "không rõ"}` : "agent restore lỗi"}). Dọn thủ công rồi chạy mới?` }],
         { step: "discard", round, rows: [...rows, row] },
       );
     }
     row.decision = "discard";
+    if (!restored.logAppended) logGaps.push(round);
     consecutiveDiscards++;
   } else {
     // Keep: commit đúng path của vòng, ghi log kèm SHA.
@@ -356,13 +369,14 @@ for (let round = 1; round <= iterations; round++) {
     );
     if (!committed || !sha40.test(committed.sha) || committed.sha === currentHead || !committed.treeClean) {
       return needsDecision(
-        [{ id: "opt-commit", question: `Commit vòng ${round} không đạt (${committed ? committed.failure || `sha ${committed.sha || "(trống)"}, treeClean=${committed.treeClean}` : "agent commit lỗi"}). Kiểm tra repo rồi chạy mới?` }],
+        [{ id: `opt-commit-r${round}`, question: `Commit vòng ${round} không đạt (${committed ? committed.failure || `sha ${committed.sha || "(trống)"}, treeClean=${committed.treeClean}` : "agent commit lỗi"}). Kiểm tra repo rồi chạy mới?` }],
         { step: "commit", round, rows: [...rows, row] },
       );
     }
     row.commit = committed.sha;
+    if (!committed.logAppended) logGaps.push(round);
     kept.push({ round, sha: committed.sha, change: row.change, files: row.files, before: baseline, after: again.value, message: committed.message });
-    for (const file of change.files) keptFiles.add(file);
+    for (const path of paths) keptFiles.add(path);
     currentHead = committed.sha;
     baseline = again.value;
     consecutiveDiscards = 0;

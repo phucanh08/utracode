@@ -3232,7 +3232,7 @@ test('P6b: after a 429 the fallback model never goes back to a disabled provider
 const optHead = 'a'.repeat(40);
 const optRun = (value) => ({ ran: true, exitCode: 0, output: `bench: ${value} ms`, value });
 const optPre = (patch = {}) => ({
-  head: optHead, branch: 'opt/x', branchCreated: false, dirtyPaths: [], unmerged: false,
+  head: optHead, branch: 'opt/x', branchCreated: false, dirtyPaths: [], unmerged: false, dirtyAfter: [],
   logPath: '/repo/.git/utracode-optimize/opt-x.tsv', logInsideTree: false, priorLog: '',
   metricRuns: [optRun(100), optRun(100)], guard: { ran: true, exitCode: 0, output: 'ok' }, reason: '', ...patch,
 });
@@ -3299,6 +3299,7 @@ test('optimize-metric preflight returns no_run without starting any round when t
     ['lệnh đo lỗi', optPre({ metricRuns: [{ ...optRun(100), exitCode: 2 }, optRun(100)] }), /Lệnh đo không chạy được/],
     ['số bịa không có trong output', optPre({ metricRuns: [{ ...optRun(100), value: 42 }, optRun(100)] }), /Lệnh đo không chạy được/],
     ['log trong cây', optPre({ logInsideTree: true }), /logPath/],
+    ['lệnh đo sinh tệp', optPre({ dirtyAfter: ['?? bench.out'] }), /làm bẩn cây.*bench\.out/],
   ]) {
     const fake = optFake({ pre });
     const result = await run(fake, '', { workflow, args: optArgs });
@@ -3392,10 +3393,10 @@ test('optimize-metric needs a decision for a red baseline guard, a noisy metric,
   assert.equal(await idOf(noisy), 'opt-noisy');
   assert.deepEqual(titlesOf(noisy), ['Preflight']);
   assert.equal((await run(optFake({ pre: optPre({ metricRuns: [optRun(100), optRun(130)] }) }), '', { workflow, args: { ...optArgs, minDelta: 30 } })).value.status, 'done');
-  assert.equal(await idOf(optFake({ propose: () => ({ status: 'blocked', description: '', hypothesis: '', files: [], question: 'Đổi schema?' }) })), 'opt-boundary');
-  assert.equal(await idOf(optFake({ measure: () => 100, discard: (n, head) => ({ restored: true, head, dirtyPaths: ['?? build/out.js'], logAppended: true, failure: '' }) })), 'opt-dirty');
-  assert.equal(await idOf(optFake({ commit: () => ({ sha: '', branch: 'opt/x', message: '', treeClean: false, logAppended: false, failure: 'hook lỗi' }) })), 'opt-commit');
-  assert.equal(await idOf(optFake({ commit: () => ({ sha: optHead, branch: 'opt/x', message: 'x', treeClean: true, logAppended: true, failure: '' }) })), 'opt-commit');
+  assert.equal(await idOf(optFake({ propose: () => ({ status: 'blocked', description: '', hypothesis: '', files: [], question: 'Đổi schema?' }) })), 'opt-boundary-r1');
+  assert.equal(await idOf(optFake({ measure: () => 100, discard: (n, head) => ({ restored: true, head, dirtyPaths: ['?? build/out.js'], logAppended: true, failure: '' }) })), 'opt-dirty-r1');
+  assert.equal(await idOf(optFake({ commit: () => ({ sha: '', branch: 'opt/x', message: '', treeClean: false, logAppended: false, failure: 'hook lỗi' }) })), 'opt-commit-r1');
+  assert.equal(await idOf(optFake({ commit: () => ({ sha: optHead, branch: 'opt/x', message: 'x', treeClean: true, logAppended: true, failure: '' }) })), 'opt-commit-r1');
   const noIdea = await run(optFake({ propose: () => ({ status: 'no_idea', description: '', hypothesis: '', files: [], question: '' }) }), '', { workflow, args: optArgs });
   assert.equal(noIdea.value.outcome, 'no_more_ideas');
 });
@@ -3549,4 +3550,38 @@ test('P7 optimize-metric script and optimize-loop.md are bundled and the impleme
   for (const needle of ['git restore', 'minDelta', 'round', 'Không lặp lại', 'perRun', 'plateau', 'writer-rules.md']) assert.ok(read.text.includes(needle), needle);
   assert.match(agentProfiles.implementer.systemPrompt, /optimize-loop\.md/);
   assert.ok(await loadWorkflow(tmpdir(), { name: 'utracode:optimize-metric' }));
+});
+
+test('review fixes: decisions are round-scoped so a resume keeps measure/guard/re-measure tied to the proposal, and never commits an unmeasured change', async (t) => {
+  const args = { ...optArgs, iterations: 4 };
+  const measure = (n) => (n === 1 ? 90 : 100);
+  const propose = (n) => (n === 2 ? { status: 'blocked', description: '', hypothesis: '', files: [], question: 'Đổi schema?' } : { status: 'changed', description: `thay đổi ${n}`, hypothesis: 'h', files: ['src/a.ts'], question: '' });
+  const first = optFake({ measure, propose });
+  const one = await optStart(t, first, args);
+  assert.equal(one.value.questions[0].id, 'opt-boundary-r2');
+  // Resume kèm decisions: vòng 1 (đã keep) phải trúng cache hoàn toàn; chỉ từ vòng 2 mới thấy quyết định.
+  const second = optFake({ measure, head: '1'.repeat(40), commit: (n) => ({ sha: String(n).repeat(40), branch: 'opt/x', message: 'x', treeClean: true, logAppended: true, failure: '' }) });
+  const two = await optStart(t, second, { ...args, decisions: { 'opt-boundary-r2': 'Được đổi schema' } }, one.id);
+  assert.equal(two.value.status, 'done');
+  assert.ok(!titlesOf(second).some((title) => title.startsWith('Vòng 1: ')), titlesOf(second).join());
+  assert.match(requestOf(second, 'Vòng 2: thay đổi').prompt, /opt-boundary-r2: Được đổi schema/);
+  assert.doesNotMatch(requestOf(second, 'Vòng 2: thay đổi').prompt, /opt-boundary-r1/);
+  // Mỗi bước đo/guard/đo lại nêu thay đổi của vòng nên đổi đề xuất thì không dùng lại số đo cũ.
+  assert.match(requestOf(second, 'Vòng 2: đo').prompt, /thay đổi: thay đổi 2/);
+  assert.equal(two.value.verification.keptCommits.length, 1);
+});
+
+test('review fixes: scope with brackets cannot crash the run, the changed files come from the committed paths, and a missing log line is reported', async () => {
+  const workflow = await optLoad();
+  const odd = await run(optFake(), '', { workflow, args: { ...optArgs, scope: ['src/['] } });
+  assert.equal(odd.value.status, 'done');
+  const fake = optFake({ propose: (n) => ({ status: 'changed', description: 'x', hypothesis: 'h', files: ['claimed/other.ts'], question: '' }),
+    commit: (n) => ({ sha: '1'.repeat(40), branch: 'opt/x', message: 'x', treeClean: true, logAppended: false, failure: '' }) });
+  const result = await run(fake, '', { workflow, args: optArgs });
+  assert.deepEqual(result.value.scope.changedFiles, ['src/a.ts']);
+  assert.match(result.value.unknownRisk.join('\n'), /chưa ghi được dòng log của vòng 1/);
+  // Discard khi implementer tạo file mới trước bước đo: restore nhận lệnh xoá mọi file untracked trong scope.
+  const failed = optFake({ propose: () => ({ status: 'failed', description: 'x', hypothesis: '', files: [], question: '' }) });
+  await run(failed, '', { workflow, args: optArgs });
+  assert.match(requestOf(failed, 'Vòng 1: bỏ').prompt, /mọi file untracked.*NẰM TRONG phạm vi/);
 });
