@@ -59,7 +59,7 @@ Văn bản lệnh không tới agent (Paseo `addSlashCommand`); `onSubmit` rende
 
 - **Đăng ký `context: "workspace"` một lần mỗi lệnh.** Paseo ẩn lệnh `agent` trong draft, còn lệnh `workspace` hiện ở cả draft lẫn chat có agent (nguồn Paseo: `plugins/client-slash-commands/index.ts`, bản 0.19.x).
 - **Chat có agent** (tab `paseo/agent` đang focus trong `workspaceLayout.get()`): gửi prompt cho chính agent đó (Main). `PluginComposer` không có agent id nên phải đọc từ layout.
-- **Chat mới (draft)**: tạo agent mới trong workspace hiện tại (`provider` `claude/claude-opus-5-5`, `thinkingOptionId` `high` nếu model có; `claude` bị tắt trong Settings thì `codex/gpt-6.2-astra`; title lấy từ `title` của lệnh, mặc định `/<name>`) với prompt đó, rồi mở tab. Agent mới không có metadata Worker nên hook `agent.open.before` (`index.server.ts:630-647`) gán vai trò Main.
+- **Chat mới (draft)**: tạo agent mới trong workspace hiện tại (`provider` `claude/claude-opus-5-5`, `thinkingOptionId` `high` nếu model có; `claude` bị tắt trong Settings thì `codex/gpt-6.2-astra`; title lấy từ `title` của lệnh, mặc định `/<name>`) với prompt đó, rồi mở tab. Agent mới không có metadata Worker nên hook `agent.open.before` (`index.server.ts:639-651`) gán vai trò Main.
 - **Giới hạn**: lệnh không chạy khi composer có đính kèm; cần Paseo ≥ 0.19.0 (`workspaceLayout`).
 
 ## Tạo Worker
