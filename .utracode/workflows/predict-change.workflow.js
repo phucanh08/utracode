@@ -149,10 +149,12 @@ const failedPersonas = personas.filter((_, index) => !opinions[index]).map(({ id
 if (failedPersonas.length) log(`Persona lỗi hoặc không trả đúng schema: ${failedPersonas.join(", ")}.`);
 const notEvaluable = valid.filter((opinion) => !opinion.evaluable);
 if (valid.length < 3 || notEvaluable.length >= 3) {
+  const questions = [...new Set(notEvaluable.map(({ missing }) => missing).filter((text) => text.trim()))]
+    .map((question, index) => ({ id: `predict-info-${index + 1}`, question }))
+    .concat(valid.length < 3 ? [{ id: "predict-retry", question: `Chỉ ${valid.length}/5 persona trả được kết quả. Chạy lại?` }] : []);
+  if (!questions.length) questions.push({ id: "predict-info-1", question: "Ba persona trở lên không đánh giá được đề xuất mà không nêu thiếu gì. Bổ sung mục tiêu, phạm vi và cách làm?" });
   return needsDecision(
-    [...new Set(notEvaluable.map(({ missing }) => missing).filter((text) => text.trim()))]
-      .map((question, index) => ({ id: `predict-info-${index + 1}`, question }))
-      .concat(valid.length < 3 ? [{ id: "predict-retry", question: `Chỉ ${valid.length}/5 persona trả được kết quả. Chạy lại?` }] : []),
+    questions,
     { step: "personas", notEvaluable: notEvaluable.map(({ persona }) => persona), failed: failedPersonas },
   );
 }
@@ -180,7 +182,9 @@ if (conflicts.length) {
     `Chọn action: maintain (giữ nguyên), concede (nhượng bộ) hoặc compromise (thoả hiệp, nêu điều kiện). Chỉ đổi lập trường khi có bằng chứng mới (newEvidence, trích tệp:dòng nếu có); không đổi chỉ vì bên kia nói. stillBlocker=true nếu sau debate vẫn coi là không có giảm thiểu khả thi. Chỉ đọc repo.`,
     { ...select, agentType: "planner", label: `Debate ${conflict.id} ${personas.find((p) => p.id === id).name}`, phase: "Gom và debate", schema: debateSchema },
   )));
-  debates = (await parallel(jobs)).filter(Boolean);
+  // Chuẩn hoá persona và conflictId từ closure, không tin chuỗi agent tự ghi.
+  const keys = conflicts.flatMap((conflict) => conflict.personas.map((id) => ({ persona: id, conflictId: conflict.id })));
+  debates = (await parallel(jobs)).map((debate, index) => debate && { ...debate, ...keys[index] }).filter(Boolean);
 }
 
 // Bước 4: verdict. Agent đề xuất; script áp sàn tất định để verdict không nhẹ hơn bằng chứng.

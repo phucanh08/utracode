@@ -2799,7 +2799,7 @@ const implAttempt = (n, patch = {}) => ({
 });
 const implGreen = (n) => ({ headSha: String(n).repeat(40), checks: [{ name: 'test', command: 'npm test', ran: true, exitCode: 0, output: 'pass 10' }, { name: 'typecheck', command: 'npm run typecheck', ran: true, exitCode: 0, output: '' }], notes: '' });
 const implRed = (n) => ({ headSha: String(n).repeat(40), checks: [{ name: 'test', command: 'npm test', ran: true, exitCode: 1, output: 'FAIL expected 3 got 2' }], notes: '' });
-const implClean = (n) => ({ headSha: String(n).repeat(40), findings: [], acceptanceMet: true, acceptanceNotes: '' });
+const implClean = (n) => ({ headSha: String(n).repeat(40), findings: [], acceptanceMet: true, acceptanceNotes: '', sensitive: false, sensitiveReason: '' });
 function implFake(overrides = {}) {
   const r = { check: implCheck, impl: (n) => implAttempt(n), test: (n) => implGreen(n), review: (n) => implClean(n), ...overrides };
   return respondByTitle((title) => {
@@ -2944,4 +2944,69 @@ test('security-audit hides a short secret entirely instead of showing 6 of its c
   const text = JSON.stringify(result.value);
   assert.match(text, /<REDACTED>/);
   assert.ok(!text.includes('hunt…r2'));
+});
+
+test('review fixes: security-audit keeps every dependency CVE of one manifest and scrubs unquoted .env secrets in every field', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:security-audit' });
+  const dep = (id, severity, pkg) => auditFinding({ id, severity, class: 'dependency', category: 'A06', location: 'package-lock.json', issue: `${pkg} CVE`, evidence: pkg });
+  const fake = auditFake({
+    'Quét dependency': { coverage: 'API_KEY=sk_test_abcdef1234567890abcdef12', auditRan: true, command: 'npm audit', outputExcerpt: '', unavailableReason: '', findings: [dep('D1', 'High', 'lodash'), dep('D2', 'Medium', 'minimist'), dep('D3', 'Critical', 'axios')] },
+    'Quét STRIDE': { ...emptyGroup, commands: ['cat .env: DB_PASSWORD=Sup3rSecret99xyz'], findings: [] },
+    'Quét OWASP': emptyGroup,
+  });
+  const result = await run(fake, '', { workflow, args: {} });
+  const deps = result.value.verification.findings.filter(({ class: kind }) => kind === 'dependency');
+  assert.equal(deps.length, 3);
+  const text = JSON.stringify(result.value);
+  for (const leaked of ['sk_test_abcdef1234567890abcdef12', 'Sup3rSecret99xyz']) assert.ok(!text.includes(leaked), leaked);
+});
+
+test('review fixes: plan-redteam dedupe never lowers the severity of the kept finding', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:plan-redteam' });
+  const fake = redFake({
+    check: redCheck({ phaseCount: 3 }),
+    reviewer: (title) => title.includes('Security') ? { findings: [redFinding('m1', 'Medium')] } : title.includes('Assumption') ? { findings: [redFinding('c1', 'Critical')] } : { findings: [] },
+    dedupe: { duplicates: [{ id: 'c1', duplicateOf: 'm1' }] },
+  });
+  const result = await run(fake, '', { workflow, args: { plan: 'x' } });
+  assert.deepEqual(result.value.verification.accepted.map(({ id, severity }) => [id, severity]), [['m1', 'Critical']]);
+  assert.deepEqual(result.value.verification.proposedEdits.map(({ id }) => id), ['m1']);
+});
+
+test('review fixes: implement-verify enforces typecheck, L2 floor and reviewer-detected sensitivity, and the reviewer sees decisions', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:implement-verify' });
+  const noTypecheck = implFake({ test: (n) => n === 1 ? { ...implGreen(1), checks: [implGreen(1).checks[0], { ...implGreen(1).checks[1], ran: false }] } : implGreen(n) });
+  const first = await run(noTypecheck, '', { workflow, args: implArgs });
+  assert.equal(first.value.candidate.sha, '2'.repeat(40));
+  assert.match(requestOf(noTypecheck, 'Triển khai vòng 2').prompt, /Repo có typecheck/);
+  const l1 = implFake({ impl: (n) => implAttempt(n, n === 1 ? { proofLevel: 'L1' } : {}) });
+  assert.equal((await run(l1, '', { workflow, args: implArgs })).value.candidate.sha, '2'.repeat(40));
+  assert.ok(!titlesOf(l1).includes('Test vòng 1'));
+  const mutation = { done: true, mutate: 'x', redOutput: 'RED', restored: true, greenOutput: 'GREEN' };
+  const sensitive = implFake({
+    impl: (n) => implAttempt(n, n === 1 ? {} : { sensitive: true, proofLevel: 'L3', mutation }),
+    review: (n) => n === 1 ? { ...implClean(1), sensitive: true, sensitiveReason: 'tiền' } : implClean(n),
+  });
+  const s = await run(sensitive, '', { workflow, args: implArgs });
+  assert.equal(s.value.candidate.sha, '2'.repeat(40));
+  assert.match(requestOf(sensitive, 'Triển khai vòng 2').prompt, /bắt buộc L3/);
+  const withDecision = implFake();
+  await run(withDecision, '', { workflow, args: { ...implArgs, decisions: { 'impl-rounds': 'nới tiêu chí 2' } } });
+  assert.match(requestOf(withDecision, 'Review vòng 1').prompt, /impl-rounds: nới tiêu chí 2/);
+});
+
+test('review fixes: predict-change normalises debate keys and always asks something when personas are not evaluable', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:predict-change' });
+  const fake = predictFake({
+    personas: { security: persona('security', { blocker: true, blockerReason: 'x' }) },
+    synthesis: { agreements: [], conflicts: [conflict] },
+    debate: () => ({ conflictId: 'sai', persona: 'Security', action: 'maintain', position: 'giữ', newEvidence: '', stillBlocker: false }),
+    verdict: { verdict: 'CAUTION', reason: 'r', topRisks: [], recommendations: [], resolutions: [{ conflictId: 'C1', resolution: 'ok', resolved: true }] },
+  });
+  const result = await run(fake, '', { workflow, args: { proposal: 'x' } });
+  assert.deepEqual(result.value.verification.debates.map(({ persona: p, conflictId }) => `${p}/${conflictId}`).sort(), ['performance/C1', 'security/C1']);
+  assert.equal(result.value.verification.verdict, 'CAUTION');
+  const silent = predictFake({ personas: Object.fromEntries(['architecture', 'security', 'performance'].map((id) => [id, persona(id, { evaluable: false, missing: '' })])) });
+  const stopped = await run(silent, '', { workflow, args: { proposal: 'x' } });
+  assert.ok(stopped.value.questions.length >= 1);
 });

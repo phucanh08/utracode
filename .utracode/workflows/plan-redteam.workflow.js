@@ -153,8 +153,13 @@ for (const finding of all) {
   const root = rootOf(finding.id);
   if (root !== finding.id) mergedFrom.set(root, [...(mergedFrom.get(root) ?? []), finding.id]);
 }
+// Gốc mang severity cao nhất của nhóm: dedupe không bao giờ hạ một finding Critical/High xuống Medium.
 const unique = all.filter((finding) => rootOf(finding.id) === finding.id)
-  .map((finding) => ({ ...finding, alsoFoundBy: (mergedFrom.get(finding.id) ?? []).map((id) => all.find((other) => other.id === id).reviewer) }));
+  .map((finding) => {
+    const members = (mergedFrom.get(finding.id) ?? []).map((id) => all.find((other) => other.id === id));
+    const top = [finding, ...members].reduce((best, item) => (rank[item.severity] < rank[best.severity] ? item : best));
+    return { ...finding, severity: top.severity, alsoFoundBy: members.map(({ reviewer: name }) => name) };
+  });
 const sorted = unique.map((finding, index) => ({ finding, index }))
   .sort((a, b) => rank[a.finding.severity] - rank[b.finding.severity] || a.index - b.index)
   .map(({ finding }) => finding);

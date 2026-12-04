@@ -121,13 +121,15 @@ const secretPatterns = [
   /AKIA[0-9A-Z]{16}/g,
   /gh[pousr]_[A-Za-z0-9_]{36,255}/g,
   /github_pat_[A-Za-z0-9_]{22,}/g,
-  /s[kr]_live_[0-9a-zA-Z]{24,}/g,
+  /s[kr]_(?:live|test)_[0-9a-zA-Z]{24,}/g,
   /xox[baprs]-[0-9a-zA-Z-]{10,}/g,
   /AIza[0-9A-Za-z_-]{35}/g,
   /sk-ant-[A-Za-z0-9_-]{40,}/g,
   /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
   /((?:postgres|mysql|mongodb|redis):\/\/[^:\s]+:)[^@\s]+(@)/gi,
   /((?:password|passwd|pwd|secret|token|api[_-]?key|api[_-]?secret)["']?\s*[:=]\s*["'])([^"'\s]{8,})(["'])/gi,
+  // Dạng .env không nháy: NAME_KEY=value.
+  /(\b[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PWD)[A-Z0-9_]*\s*[:=]\s*)(?!<REDACTED)([^\s"'`]{8,})/gi,
 ];
 const scrub = (text) => {
   let out = String(text ?? "");
@@ -135,7 +137,15 @@ const scrub = (text) => {
   for (const pattern of secretPatterns.slice(1, 9)) out = out.replace(pattern, maskToken);
   out = out.replace(secretPatterns[9], "$1<REDACTED>$2");
   out = out.replace(secretPatterns[10], (_, prefix, value, suffix) => `${prefix}${maskToken(value)}${suffix}`);
+  out = out.replace(secretPatterns[11], (_, prefix, value) => `${prefix}${maskToken(value)}`);
   return out;
+};
+// Che đệ quy mọi chuỗi trong giá trị trả về (phòng agent ghi secret vào trường nào đó).
+const deepScrub = (value) => {
+  if (typeof value === "string") return scrub(value);
+  if (Array.isArray(value)) return value.map(deepScrub);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, deepScrub(item)]));
+  return value;
 };
 
 // Bước 1: phạm vi và stack.
@@ -222,7 +232,8 @@ for (const item of normalized) {
     category: scrub(item.category), location: scrub(item.location), issue: scrub(item.issue),
     evidence: scrub(item.evidence), fix: scrub(item.fix),
   };
-  const key = `${locationKey(clean.location)}|${clean.class}`;
+  // Dependency cùng manifest không có số dòng: thêm nội dung issue vào khoá để không gộp các gói khác nhau.
+  const key = `${locationKey(clean.location)}|${clean.class}${clean.class === "dependency" ? `|${clean.issue.toLowerCase().replace(/\s+/g, " ")}` : ""}`;
   const existing = merged.get(key);
   if (!existing) {
     merged.set(key, { ...clean, sources: [clean.source] });
@@ -307,7 +318,7 @@ if (findings.filter(({ severity: s }) => s !== "Low").length > maxVerified) unkn
 unknownRisk.push("Quét tĩnh theo mẫu và đọc code: không có finding không đồng nghĩa không có lỗ hổng.");
 
 // Handoff 6 ô. Không có commit: candidate là báo cáo gắn với HEAD đã quét.
-return {
+return deepScrub({
   status: "done",
   outcome: failedGroups.length ? "partial" : "complete",
   candidate: { type: "report", head: check.head, base: check.base || "" },
@@ -326,4 +337,4 @@ return {
   },
   unknownRisk,
   ownership: { state: "released", reason: "Chỉ quét, không sửa tệp, không commit. Sửa từng finding Accept bằng fix-bug (xem suggestedFix)." },
-};
+});

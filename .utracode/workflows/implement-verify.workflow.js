@@ -11,6 +11,8 @@ export const meta = {
 // - base: mốc dải commit để review. Mặc định HEAD lúc bắt đầu (chỉ review commit của run này).
 // - Provider hiệu lực của tester và reviewer phải khác implementer.
 // - Cần quyết định → { status: "needs_decision", questions }; chạy tiếp bằng resumeFromRunId + args.decisions (id bắt đầu "impl-").
+// Giới hạn run 30 phút: tối đa 10 agent nối tiếp, quá giờ thì run lỗi (không phải needs_decision) nhưng commit đã tạo và các bước xong vẫn còn;
+// chạy tiếp bằng resumeFromRunId. Sandbox không đọc được đồng hồ nên script không tự kiểm thời gian.
 // Sandbox không chạy shell: test/typecheck chạy qua agent() có Bash, trả output thô và exit code theo schema.
 
 const object = (properties) => ({
@@ -64,6 +66,8 @@ const reviewSchema = object({
   },
   acceptanceMet: bool,
   acceptanceNotes: string,
+  sensitive: bool,
+  sensitiveReason: string,
 });
 
 const sha = /^[0-9a-f]{40}$/;
@@ -129,6 +133,7 @@ const commands = `Lệnh test: ${check.testCommand || "(chưa rõ, tự tìm tro
 phase("Vòng triển khai");
 const rounds = [];
 let implementerProviderUsed;
+let forceSensitive = "";
 let final;
 for (let round = 1; round <= maxRounds && !final; round++) {
   const previous = rounds.length ? rounds[rounds.length - 1] : null;
@@ -136,7 +141,8 @@ for (let round = 1; round <= maxRounds && !final; round++) {
     ? `\nVòng ${previous.round} chưa đạt. Sửa đúng các điểm sau, không làm lại phần đã đạt:\n` +
       (previous.testFailures.length ? `Test/typecheck đỏ:\n${previous.testFailures.map((item) => `- ${item}`).join("\n")}\n` : "") +
       (previous.blockers.length ? `Finding review Critical/High:\n${previous.blockers.map((f) => `- [${f.severity}] ${f.id} ${f.location}: ${f.issue} (${f.evidence})`).join("\n")}\n` : "") +
-      (previous.acceptanceGap ? `Tiêu chí nghiệm thu chưa đủ: ${previous.acceptanceGap}\n` : "")
+      (previous.acceptanceGap ? `Tiêu chí nghiệm thu chưa đủ: ${previous.acceptanceGap}\n` : "") +
+      (forceSensitive ? `Reviewer xác định phần này nhạy cảm (${forceSensitive}): bắt buộc L3, tức thêm MUTATE→RED→RESTORE→GREEN.\n` : "")
     : "";
   const written = await agent(
     `Bạn là writer duy nhất. ${round === 1 ? "Triển khai" : "Sửa"} theo yêu cầu, vòng ${round}/${maxRounds}.${scopeText}${decisionsBlock}\n` +
@@ -167,8 +173,10 @@ for (let round = 1; round <= maxRounds && !final; round++) {
   if (attempt.status !== "done") problems.push(attempt.failure || "Agent báo thất bại.");
   else {
     if (!sha.test(attempt.commit.sha)) problems.push("Thiếu SHA commit đầy đủ.");
-    if (attempt.proofLevel !== "L1" && (!attempt.redOutput.trim() || !attempt.greenOutput.trim())) problems.push("Thiếu output RED hoặc GREEN của test mới.");
-    if (attempt.sensitive && !(attempt.mutation.done && attempt.mutation.restored && attempt.mutation.redOutput.trim() && attempt.mutation.greenOutput.trim())) {
+    // Sàn L2 (writer-rules.md §2): feature có contract luôn cần RED→GREEN, không để writer tự hạ xuống L1.
+    if (attempt.proofLevel === "L1") problems.push("L1 không đủ cho hành vi có contract: cần L2 (RED→GREEN).");
+    if (!attempt.redOutput.trim() || !attempt.greenOutput.trim()) problems.push("Thiếu output RED hoặc GREEN của test mới.");
+    if ((attempt.sensitive || forceSensitive) && !(attempt.mutation.done && attempt.mutation.restored && attempt.mutation.redOutput.trim() && attempt.mutation.greenOutput.trim())) {
       problems.push("Thiếu bằng chứng MUTATE→RED→RESTORE→GREEN cho phần nhạy cảm.");
     }
   }
@@ -192,6 +200,7 @@ for (let round = 1; round <= maxRounds && !final; round++) {
   else {
     if (testResult.headSha !== attempt.commit.sha) testFailures.push(`Test chạy trên ${testResult.headSha || "(không rõ)"} thay vì commit ${attempt.commit.sha}.`);
     if (!ran.some(({ name }) => name === "test")) testFailures.push("Chưa chạy test nào.");
+    if (check.typecheckCommand.trim() && !ran.some(({ name }) => name === "typecheck")) testFailures.push(`Repo có typecheck (${check.typecheckCommand}) nhưng chưa chạy.`);
     for (const check2 of ran.filter(({ exitCode }) => exitCode !== 0)) testFailures.push(`${check2.name} đỏ (exit ${check2.exitCode}): ${check2.command}\n${check2.output.slice(-1500)}`);
   }
   const round_ = { round, status: "tested", commit: attempt.commit, summary: attempt.summary, changedFiles: attempt.changedFiles, proofLevel: attempt.proofLevel, testFailures, checks: testResult?.checks ?? [], blockers: [], acceptanceGap: "", testSameProvider };
@@ -200,8 +209,8 @@ for (let round = 1; round <= maxRounds && !final; round++) {
   // Review chỉ khi test xanh; phạm vi là dải commit base..commit, không phải working tree.
   const reviewed = await agent(
     `Review theo phạm vi commit, không đọc working tree. Dải: ${base}..${attempt.commit.sha}. Diff: git diff --merge-base ${base} ${attempt.commit.sha}; xem tệp bằng git show ${attempt.commit.sha}:<đường dẫn>. headSha = commit bạn review.\n` +
-    `Việc: ${task}\nTiêu chí nghiệm thu:\n- ${acceptance}\n` +
-    `Tìm lỗi hành vi, regression, lỗ hổng bảo mật, tiêu chí nghiệm thu thiếu/sai, test yếu (assertion nới, mock mất phần cần kiểm). Mỗi finding cần tệp:dòng, điều kiện xảy ra và bằng chứng; thiếu thì không báo. severity Critical/High chỉ cho lỗi chặn merge. acceptanceMet=true chỉ khi từng tiêu chí có test hoặc bằng chứng; thiếu thì acceptanceNotes nêu tiêu chí nào.\n` +
+    `Việc: ${task}\nTiêu chí nghiệm thu:\n- ${acceptance}${decisionsBlock}\n` +
+    `Tìm lỗi hành vi, regression, lỗ hổng bảo mật, tiêu chí nghiệm thu thiếu/sai, test yếu (assertion nới, mock mất phần cần kiểm). Mỗi finding cần tệp:dòng, điều kiện xảy ra và bằng chứng; thiếu thì không báo. severity Critical/High chỉ cho lỗi chặn merge. acceptanceMet=true chỉ khi từng tiêu chí có test hoặc bằng chứng; thiếu thì acceptanceNotes nêu tiêu chí nào. Quyết định của người dùng (nếu có) thắng tiêu chí gốc khi hai bên khác nhau. sensitive=true (kèm sensitiveReason) nếu code đổi là auth, tiền, state machine hoặc security.\n` +
     (previous?.blockers.length ? `Vòng trước báo các finding sau; xác nhận đã sửa hay chưa, không lặp lại finding đã sửa:\n${previous.blockers.map((f) => `- ${f.id} ${f.location}: ${f.issue}`).join("\n")}\n` : "") +
     `Không sửa tệp. Chi tiết: read_agent_reference agent "code-reviewer".`,
     { ...select(reviewer), agentType: "code-reviewer", label: `Review vòng ${round}`, phase: "Vòng triển khai", schema: reviewSchema,
@@ -217,7 +226,12 @@ for (let round = 1; round <= maxRounds && !final; round++) {
   const acceptanceGap = review.acceptanceMet ? "" : review.acceptanceNotes || "Reviewer báo tiêu chí nghiệm thu chưa đủ.";
   const entry = { ...round_, blockers, acceptanceGap, reviewHead: review.headSha, otherFindings: review.findings.filter((f) => !blockers.includes(f)), reviewSameProvider };
   rounds.push(entry);
-  if (review.headSha === attempt.commit.sha && !blockers.length && !acceptanceGap) final = entry;
+  // Reviewer xác định nhạy cảm mà writer chưa có mutation proof: không nhận, buộc vòng sau làm L3.
+  const needsMutation = review.sensitive && !attempt.sensitive && !(attempt.mutation.done && attempt.mutation.restored);
+  if (needsMutation) {
+    forceSensitive = review.sensitiveReason || "reviewer";
+    entry.testFailures = [`Reviewer báo phần nhạy cảm (${forceSensitive}) nhưng thiếu bằng chứng MUTATE→RED→RESTORE→GREEN.`];
+  } else if (review.headSha === attempt.commit.sha && !blockers.length && !acceptanceGap) final = entry;
   else if (review.headSha !== attempt.commit.sha) entry.testFailures = [`Review chạy trên ${review.headSha || "(không rõ)"} thay vì commit ${attempt.commit.sha}.`];
 }
 
