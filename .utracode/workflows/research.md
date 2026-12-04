@@ -9,7 +9,7 @@ team:
 
 # Research
 
-**Lead: `explorer`** (chỉ đọc, `claude-haiku-5-5`). Lý do: việc là đọc nguồn và gắn nhãn bằng chứng, rẻ và đủ dùng; luật nhãn và "không thấy ≠ không có" đã nằm sẵn ở `explorer` (`recon-protocol.md`, `read_agent_reference`, `agent: explorer`). Câu hỏi cần phán đoán kiến trúc thì dùng `brainstorm`, không dùng workflow này.
+**Lead: `explorer`** (chỉ đọc, model mặc định của agent). Lý do: việc là đọc nguồn và gắn nhãn bằng chứng, rẻ và đủ dùng; luật nhãn và "không thấy ≠ không có" đã nằm sẵn ở `explorer` (`recon-protocol.md`, `read_agent_reference`, `agent: explorer`). Câu hỏi cần phán đoán kiến trúc thì dùng `brainstorm`, không dùng workflow này.
 
 **Ai ghi tệp**: `explorer` không có Write/Edit, nên lead **không ghi**; lead trả toàn bộ nội dung báo cáo trong handoff. Tệp do `doc-writer` ghi nguyên văn khi brief yêu cầu lưu (lead gọi như member, hoặc Main giao sau). Lý do: giữ lead chỉ đọc và tách người nghiên cứu khỏi người ghi để báo cáo không bị sửa ý khi ghi. Không có yêu cầu lưu thì chỉ trả nội dung.
 

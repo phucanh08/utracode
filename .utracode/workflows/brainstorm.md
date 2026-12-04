@@ -12,7 +12,7 @@ team:
 
 # Brainstorm
 
-**Lead: `planner`** (`claude-opus-5-5`, chỉ đọc). Lý do chọn: việc là so trade-off và phản biện lựa chọn, cần mô hình mạnh và quen scope challenge (`scope-challenge.md`, `read_agent_reference`, `agent: planner`). Bằng chứng về code/docs do `explorer` (rẻ, chỉ đọc) lấy và theo `recon-protocol.md` của `explorer`.
+**Lead: `planner`** (chỉ đọc, model mặc định của agent). Lý do chọn: việc là so trade-off và phản biện lựa chọn, cần mô hình mạnh và quen scope challenge (`scope-challenge.md`, `read_agent_reference`, `agent: planner`). Bằng chứng về code/docs do `explorer` (rẻ, chỉ đọc) lấy và theo `recon-protocol.md` của `explorer`.
 
 ## Cấm triển khai
 

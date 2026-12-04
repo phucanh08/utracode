@@ -2272,7 +2272,7 @@ test('Main instructions carry the brief fields, push authority and acceptance ch
   );
   const text = result.appendSystemPrompt.join('\n');
   for (const needle of ['Premise', 'Owned scope', 'Excluded', 'Authority', 'Concurrency', 'Verification', 'Handoff contract',
-    'chỉ cho push', 'git cat-file -e', 'git show --stat', 'hai writer', 'tự hỏi người dùng', 'clarify-task']) {
+    'chỉ cho push', 'git cat-file -e', 'git show --stat', 'hai writer', 'tự hỏi người dùng', 'clarify-task', 'brainstorm cũng vậy']) {
     assert.ok(text.includes(needle), needle);
   }
 });
