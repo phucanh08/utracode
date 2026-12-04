@@ -7,7 +7,7 @@ UtraCode điều phối nhiều agent theo vai trò cho Paseo. Plugin không cà
 
 Quy trình: với mỗi task, Main gọi `create_workflow_maker` để tìm hoặc tạo workflow phù hợp. Workflow khai báo agent `lead` và `team` (roster member); lead nhận roster trong handoff và gọi member khi cần theo mô hình Main → lead → member → trợ lý của member. Main hoặc lead dùng `create_worker` để dựng Worker từ định nghĩa agent (repo, rồi bản tuỳ chỉnh trên host, rồi bản đi kèm). Agent tạo qua `create_worker` bắt đầu ở tầng 1. Plugin không gắn gì vào profile của host; phiên bản cũ từng cài profile, và tab **Agents** hiện nút **Gỡ profile UtraCode cũ khỏi host** khi còn phát hiện chúng.
 
-Plugin yêu cầu Paseo 0.18.2 trở lên và hỗ trợ điều phối với Codex hoặc Claude.
+Plugin yêu cầu Paseo 0.19.0 trở lên và hỗ trợ điều phối với Codex hoặc Claude.
 
 Thuật ngữ: [glossary.md](glossary.md). Workflow, agent đi kèm và quy ước chung: [workflows.md](workflows.md). Lý do các quyết định: [decisions/README.md](decisions/README.md).
 
@@ -53,7 +53,12 @@ Agent có thể kèm thư mục `references/` (thư mục con tới 3 cấp, t�
 
 ## Slash command docs
 
-Composer có hai lệnh `/docs-init [ghi chú]` và `/docs-update [phạm vi hoặc ghi chú]` (`index.client.tsx`, định nghĩa và prompt ở `shared/docs-commands.ts`). Văn bản lệnh không tới agent (Paseo `addSlashCommand`); `onSubmit` (`context: "agent"`) dựng prompt tiếng Việt rồi `paseo.agents.ref(agent.ref).send(prompt)` cho **chính agent hiện tại** (Main), yêu cầu giao Worker chạy `update-documentation` mode `init`/`update`. Phía server không tạo Worker, nên brief, review và báo cáo đi theo quy trình thường. `send()` reject thì Paseo hiện toast lỗi. Args rỗng: `update` khớp docs với thay đổi gần đây so với nhánh đích, `init` quét cả repo. Paseo không chạy lệnh khi composer có đính kèm.
+Composer có hai lệnh `/docs-init [ghi chú]` và `/docs-update [phạm vi hoặc ghi chú]` (`index.client.tsx`; định nghĩa, prompt và logic chọn nhánh ở `shared/docs-commands.ts`). Văn bản lệnh không tới agent (Paseo `addSlashCommand`); `onSubmit` dựng prompt tiếng Việt yêu cầu giao Worker chạy `update-documentation` mode `init`/`update`. Phía server không tạo Worker, nên brief, review và báo cáo đi theo quy trình thường. Lỗi `send`/`create` làm Paseo hiện toast. Args rỗng: `update` khớp docs với thay đổi gần đây so với nhánh đích, `init` quét cả repo.
+
+- **Đăng ký `context: "workspace"` một lần.** Paseo ẩn lệnh `agent` trong draft, còn lệnh `workspace` hiện ở cả draft lẫn chat có agent (nguồn Paseo: `plugins/client-slash-commands/index.ts`, bản 0.19.x).
+- **Chat có agent** (tab `paseo/agent` đang focus trong `workspaceLayout.get()`): gửi prompt cho chính agent đó (Main). `PluginComposer` không có agent id nên phải đọc từ layout.
+- **Chat mới (draft)**: tạo agent mới trong workspace hiện tại (`provider` `claude/claude-opus-5-5`, `thinkingOptionId` `high` nếu model có; `claude` bị tắt trong Settings thì `codex/gpt-6.2-astra`; title "Docs init"/"Docs update") với prompt đó, rồi mở tab. Agent mới không có metadata Worker nên hook `agent.open.before` (`index.server.ts:630-647`) gán vai trò Main.
+- **Giới hạn**: lệnh không chạy khi composer có đính kèm; cần Paseo ≥ 0.19.0 (`workspaceLayout`).
 
 ## Tạo Worker
 

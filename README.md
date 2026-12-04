@@ -6,7 +6,7 @@ Tài liệu chi tiết (mô hình Worker, workflow, provider/model, resume, lưu
 
 ## Yêu cầu
 
-- Paseo `>=0.18.2` (khai báo trong [paseo-plugin.json](paseo-plugin.json)).
+- Paseo `>=0.19.0` (khai báo trong [paseo-plugin.json](paseo-plugin.json)).
 - Node.js và npm để chạy test và typecheck. Repo không ghi phiên bản Node tối thiểu (`engines` không có); test dùng `node --test`.
 
 ## Cài đặt và dùng thử

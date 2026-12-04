@@ -37,3 +37,54 @@ export function buildDocsPrompt(mode: DocsMode, args: string): string {
     "- Báo cáo bằng tiếng Việt như thường lệ: kết luận, tệp đã đổi, SHA, bằng chứng kiểm chứng, phần còn vướng.",
   ].join("\n");
 }
+
+// --- Chọn nhánh: chat có agent thì gửi, chat mới (draft) thì tạo agent mới. ---
+
+export const docsAgentTitle: Record<DocsMode, string> = { init: "Docs init", update: "Docs update" };
+
+const mainProvider = "claude/claude-opus-5-5";
+const fallbackProvider = "codex/gpt-6.2-astra";
+const preferredThinking = "high";
+
+/** Provider/model cho agent mới (giống Main). Claude bị tắt trong Settings thì dùng codex. */
+export function docsAgentProvider(disabledProviders: readonly string[]): string {
+  return disabledProviders.includes("claude") && !disabledProviders.includes("codex") ? fallbackProvider : mainProvider;
+}
+
+/** `high` nếu model có mức đó; không thì để provider dùng mặc định (undefined). */
+export function pickThinking(
+  models: readonly { id: string; thinkingOptions?: readonly { id: string }[] | null }[] | undefined,
+  modelId: string,
+): string | undefined {
+  const options = models?.find((model) => model.id === modelId)?.thinkingOptions;
+  return options?.some((option) => option.id === preferredThinking) ? preferredThinking : undefined;
+}
+
+/** Agent đang focus trong layout workspace, hoặc null (draft, terminal, file…). */
+export function focusedAgentId(layout: {
+  focusedTabId: string | null;
+  tabs: readonly { id: string; panelId: string; params: Readonly<Record<string, unknown>> }[];
+}): string | null {
+  const tab = layout.tabs.find((candidate) => candidate.id === layout.focusedTabId);
+  const agentId = tab?.panelId === "paseo/agent" ? tab.params.agentId : undefined;
+  return typeof agentId === "string" && agentId ? agentId : null;
+}
+
+export interface DocsCommandDeps {
+  focusedAgentId(): string | null;
+  send(agentId: string, prompt: string): Promise<void>;
+  create(input: { prompt: string; title: string }): Promise<{ id: string }>;
+  open(agentId: string): void;
+}
+
+export async function runDocsCommand(deps: DocsCommandDeps, mode: DocsMode, args: string): Promise<"sent" | "created"> {
+  const prompt = buildDocsPrompt(mode, args);
+  const agentId = deps.focusedAgentId();
+  if (agentId) {
+    await deps.send(agentId, prompt);
+    return "sent";
+  }
+  const created = await deps.create({ prompt, title: docsAgentTitle[mode] });
+  deps.open(created.id);
+  return "created";
+}

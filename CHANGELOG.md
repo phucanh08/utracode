@@ -6,7 +6,12 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Repo chưa gắn 
 
 ### Added — `feat/docs-slash-commands` (2026-12-04)
 
-- Slash command `/docs-init` và `/docs-update` trong composer: gửi cho agent hiện tại prompt giao Worker chạy `update-documentation` mode init/update; hàm dựng prompt ở `shared/docs-commands.ts` có test.
+- Slash command `/docs-init` và `/docs-update` trong composer: gửi cho agent hiện tại prompt giao Worker chạy `update-documentation` mode init/update; hàm dựng prompt và logic chọn nhánh ở `shared/docs-commands.ts` có test.
+- Hai lệnh dùng được trong chat mới: đăng ký `context: "workspace"`; chat mới tạo agent Main mới trong workspace và mở tab, chat có agent gửi cho agent đó.
+
+### Changed — `feat/docs-slash-commands`
+
+- Yêu cầu Paseo `>=0.19.0` (cần `workspaceLayout` để biết agent đang focus); devDependency `@getpaseo/plugin` 0.19.1.
 
 ### Added — `docs/agents-md-architecture` (2026-12-04)
 
