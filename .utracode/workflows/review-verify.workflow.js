@@ -233,7 +233,7 @@ if (batch.length) {
       excludedProvider: actualReviewerProvider, excludedModel: actualReviewerModel, includeProvider: true },
   );
   verification = verificationResult?.value ?? null;
-  // Verifier chỉ chạy cùng provider với reviewer khi bên gọi không chọn rõ provider và provider còn lại không khả dụng.
+  // Verifier chạy cùng provider với reviewer khi provider còn lại không khả dụng hoặc bị tắt (D9), hoặc khi chỉ còn một provider bật.
   sameProvider = Boolean(verificationResult) && reviewerProviders.includes(verificationResult.provider);
   if (sameProvider) log(`Kiểm chứng cùng provider (${actualReviewerProvider}): provider khác không khả dụng, nên độ độc lập thấp hơn.`);
   if (!verification) log("Verifier chưa trả được verdict theo schema.");

@@ -3214,10 +3214,16 @@ test('P6b: Main and Worker instructions carry one line naming disabled providers
   for (const metadata of [{}, { [workerDepthKey]: 1 }]) assert.equal(lines(await promptFor(metadata)).length, 0);
 });
 
-test('P6b: the runtime resolver ignores a disabled provider for suggestions after a rate limit', async () => {
-  const fake = fakePaseo();
-  const limited = await run(fake, `return await agent("a", { agentType: "verifier" });`, { disabledProviders: codexOff });
-  assert.equal(typeof limited.value, 'string');
-  assert.equal(fake.children.length, 1);
-  assert.match(fake.children[0].request.config.provider, /^claude\//);
+test('P6b: after a 429 the fallback model never goes back to a disabled provider', async () => {
+  const fake = fakePaseo({
+    waitForFinish({ config }) {
+      return config.provider === 'claude/claude-sonnet-5-5' ? { status: 'error', error: 'HTTP 429' } : { status: 'idle', lastMessage: 'ok' };
+    },
+  });
+  const result = await run(fake, `return await agent("a", { agentType: "verifier" });`, { disabledProviders: codexOff });
+  assert.equal(result.value, 'ok');
+  const providers = fake.children.map(({ request }) => request.config.provider);
+  assert.equal(providers.length, 2);
+  assert.ok(providers.every((provider) => provider.startsWith('claude/')), providers.join());
+  assert.notEqual(providers[0], providers[1]);
 });
