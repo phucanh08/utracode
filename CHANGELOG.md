@@ -4,6 +4,18 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Repo chưa gắn 
 
 ## [Unreleased]
 
+### Added — `docs/agents-md-architecture` (2026-12-04)
+
+- `AGENTS.md` (mục lục docs và luật viết docs), `CLAUDE.md` chỉ trỏ `@AGENTS.md`; `docs/architecture.md`, `docs/workflows.md`, `docs/glossary.md`; `docs/decisions/` với 18 ADR.
+- `update-documentation` mode init dựng bộ khung AGENTS.md/CLAUDE.md/docs/decisions khi repo chưa có quy ước docs; mode update áp luật viết docs và giữ bảng chỉ mục.
+- `implement-feature`, `ship-pr`, `plan-changes`: trước khi đóng plan, quyết định còn hiệu lực sang `docs/decisions`, sửa doc sai theo integrate-don't-append.
+
+### Changed — `docs/agents-md-architecture`
+
+- Xoá `OVERVIEW.md` (tách sang `docs/`); `package.json` `files` liệt kê `docs/` thay `OVERVIEW.md`.
+- `plans/` là tạm và bị gitignore; `plans/261203-2022-claude-parity` bỏ khỏi index.
+- `research`, `retro`, `explore-codebase`, `clarify-task`, `brainstorm`, `commit-changes`, `ship-pr` và các script đọc `AGENTS.md` trước (`CLAUDE.md` là fallback).
+
 ### Fixed — PR #3 (`fix/anti-pattern-guards`, 2026-12-04)
 
 - Che (redact) secret trong context fork trước khi gửi cho Worker con.

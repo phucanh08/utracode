@@ -86,7 +86,7 @@ test('redact: giá trị JSON có dấu nháy escape được che hết, không 
   const out = redactSecrets('{"db_password": "abc\\"def-rest-of-secret", "x": 1}');
   assert.ok(!out.includes('rest-of-secret'), out);
   // Nháy đơn theo quy tắc shell (không có escape): giá trị 'q\'tail-secret' chỉ được che đến nháy đơn đầu tiên
-  // sau nó, nên phần đuôi kiểu Python (tail-secret) CÓ THỂ LỘ. Đây là giới hạn đã chấp nhận, ghi ở OVERVIEW.
+  // sau nó, nên phần đuôi kiểu Python (tail-secret) CÓ THỂ LỘ. Đây là giới hạn đã chấp nhận, ghi ở docs/architecture.md (mục Fork).
   const single = redactSecrets("'api_key': 'q\\'tail-secret'");
   assert.ok(!single.includes("'q"), single);
   assert.ok(single.includes('[REDACTED:secret-field]'), single);

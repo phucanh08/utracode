@@ -24,7 +24,8 @@
   },
   "files": [
     "paseo-plugin.json",
-    "OVERVIEW.md",
+    "AGENTS.md",
+    "docs/",
     "index.client.tsx",
     "client/",
     "index.server.ts",

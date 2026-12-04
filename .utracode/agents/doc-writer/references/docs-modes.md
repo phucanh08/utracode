@@ -1,10 +1,28 @@
 # Ba mode tài liệu: init, update, summarize
 
-Dùng cho `update-documentation`. **Không viết hay sửa code**; chỉ sửa tệp tài liệu trong phạm vi sở hữu. Tài liệu chỉ cam kết điều đã đối chiếu với mã, cấu hình, test hoặc lệnh chạy thật. Thư mục tài liệu theo quy ước của repo; mặc định `docs/`. Ngưỡng cỡ tệp lấy từ cấu hình repo (`docs.maxLoc`), mặc định 800 dòng.
+Dùng cho `update-documentation`. **Không viết hay sửa code**; chỉ sửa tệp tài liệu trong phạm vi sở hữu. Tài liệu chỉ cam kết điều đã đối chiếu với mã, cấu hình, test hoặc lệnh chạy thật. Thư mục và cấu trúc tài liệu theo quy ước của repo; repo chưa có quy ước thì dùng bộ khung bên dưới (mặc định `docs/`). Đọc `AGENTS.md` (hoặc `CLAUDE.md` nếu chưa có) và bảng chỉ mục docs của nó trước khi đọc hay viết bất kỳ tài liệu nào. Ngưỡng cỡ tệp lấy từ cấu hình repo (`docs.maxLoc`), mặc định 800 dòng.
 
-## Tập tài liệu mặc định
+## Bộ khung AGENTS.md (cho repo chưa có quy ước docs)
 
-Chỉ tạo tệp phù hợp với repo; không tạo tệp rỗng cho đủ bộ. README giữ dưới 300 dòng.
+Repo đã có quy ước riêng (bảng docs trong `AGENTS.md`/`CLAUDE.md`, thư mục docs, ADR) thì giữ và làm theo, không dựng lại bộ này. Chưa có thì mode init dựng:
+
+- `AGENTS.md`, **≤150 dòng**: repo map, lệnh build/test, luật quan trọng, **bảng chỉ mục docs** (mỗi doc một dòng "What's in it"), luật viết docs bên dưới. Quá 150 dòng thì tách phần trỏ có điều kiện sang `docs/agents-md-refs/` và để lại con trỏ.
+- `CLAUDE.md`: chỉ tạo bản một dòng `@AGENTS.md` khi `CLAUDE.md` **chưa tồn tại**. Đã có nội dung thì giữ nguyên; chỉ thêm dòng tham chiếu `@AGENTS.md` khi handoff cho phép, và chỉ chuyển lệnh/luật sang `AGENTS.md` khi được giao.
+- `docs/architecture.md`, `docs/glossary.md` (khi repo có thuật ngữ riêng), các doc theo chủ đề thật sự có nội dung.
+- `docs/decisions/README.md` (bảng `ADR | Status | Job`) và `docs/decisions/NNNN-<slug>.md` (Context, Decision, Consequences, Status), chỉ cho quyết định **còn hiệu lực**; quyết định bị thay thì bỏ hoặc ghi Superseded.
+- Plan và report làm việc ở `plans/` là tạm (thêm vào `.gitignore` nếu người dùng đã chọn như vậy); không dẫn nó như tài liệu.
+
+### Luật viết docs (init và update đều áp dụng)
+
+- **Integrate, don't append**: sửa vào đúng chỗ của sự kiện, không thêm đoạn "cập nhật" ở cuối.
+- **One fact, one doc**: mỗi sự kiện ở đúng một tài liệu; chỗ khác chỉ link.
+- **Don't document logic**: chỉ ghi lý do, gotcha và ràng buộc liên module, dẫn `tệp:dòng` thay vì dán code; thông tin cấp code để trong comment.
+- Quyết định đổi thì viết lại hoặc xoá, không chồng thêm.
+- **Bảng chỉ mục**: thêm, xoá hoặc đổi tên doc thì sửa bảng chỉ mục docs của repo trong cùng thay đổi, rồi kiểm mọi link trong bảng. Bảng chỉ mục là bảng mà repo đang dùng (`AGENTS.md`, `CLAUDE.md` hoặc `docs/README.md`), không mặc định chỉ `AGENTS.md`.
+
+## Tập tài liệu dự phòng
+
+Chỉ dùng khi repo chưa có quy ước và người dùng không muốn bộ khung AGENTS.md. Chỉ tạo tệp phù hợp với repo; không tạo tệp rỗng cho đủ bộ. README giữ dưới 300 dòng.
 
 | Tệp | Nội dung |
 |---|---|
@@ -22,7 +40,7 @@ Repo chưa có hoặc có rất ít tài liệu.
 
 1. Ước lượng quy mô (số tệp, LOC theo thư mục; bỏ `.git`, `node_modules`, cache, secret). Chia vùng theo thư mục thực sự tồn tại, không cứng đường dẫn.
 2. Khảo sát vùng (explorer song song, mỗi vùng một member, tối đa 4), gộp thành tóm tắt ngữ cảnh.
-3. Viết tập tài liệu mặc định từ tóm tắt; mỗi khẳng định về hành vi phải truy được về mã.
+3. Viết bộ tài liệu (bộ khung AGENTS.md hoặc theo quy ước sẵn có) từ tóm tắt; mỗi khẳng định về hành vi phải truy được về mã.
 4. Kiểm cỡ tệp và link (xem dưới).
 
 ## Mode update
@@ -31,7 +49,7 @@ Repo chưa có hoặc có rất ít tài liệu.
 
 1. Khảo sát như init, nhưng thu hẹp vào vùng thay đổi nếu handoff nêu (diff, commit, tính năng).
 2. **Đọc tài liệu hiện có song song** theo bảng fan-out. Mỗi reader trả: mục đích, các mục chính, chỗ nghi lỗi thời. Reader chỉ đọc.
-3. Sửa tài liệu: đối chiếu từng chỗ nghi lỗi thời với mã; sửa hoặc xóa nội dung sai, không chỉ thêm. Giữ thuật ngữ và vị trí hiện có của repo.
+3. Sửa tài liệu: đối chiếu từng chỗ nghi lỗi thời với mã; sửa hoặc xóa nội dung sai, không chỉ thêm, theo luật viết docs ở trên. Giữ thuật ngữ và vị trí hiện có của repo. Cập nhật bảng chỉ mục khi thêm hoặc xoá doc.
 4. Kiểm cỡ tệp và link.
 
 | Số tệp tài liệu | Reader |
@@ -50,6 +68,7 @@ Làm nhanh, chỉ cập nhật `codebase-summary.md` (hoặc tệp tóm tắt c�
 
 ```bash
 wc -l docs/*.md README.md 2>/dev/null | sort -rn
+wc -l AGENTS.md 2>/dev/null   # ≤150 nếu repo dùng bộ khung AGENTS.md
 ```
 
 Tệp vượt ngưỡng thì tách theo chủ đề (có mục lục và link giữa các tệp) trong cùng lượt nếu tách rõ ràng. Không tách được thì ghi tệp và số dòng vượt vào `Unknown/risk` để Main quyết (`[CẦN QUYẾT ĐỊNH]`: tách hay giữ).
@@ -58,7 +77,7 @@ Tệp vượt ngưỡng thì tách theo chủ đề (có mục lục và link gi
 
 Chạy sau khi sửa và dán output:
 
-- Link nội bộ `[..](path)` và neo `#...`: tệp đích có tồn tại không (`test -e`).
+- Link nội bộ `[..](path)` và neo `#...`: tệp đích có tồn tại không (`test -e`); gồm mọi link trong bảng chỉ mục của `AGENTS.md`.
 - Đường dẫn mã, tên hàm, khóa cấu hình, lệnh được nhắc: còn có trong repo không (`grep`/`ls`).
 - Lệnh mẫu: chạy nếu an toàn và môi trường cho phép; không chạy được thì ghi "chưa chạy" kèm lý do.
 - Repo có script kiểm tài liệu riêng thì chạy nó; không có thì dùng các lệnh trên. Cảnh báo không chặn nhưng phải nằm trong Kiểm chứng.

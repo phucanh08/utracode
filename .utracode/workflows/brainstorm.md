@@ -22,7 +22,7 @@ Không viết code, không dựng khung dự án, không sửa tệp ngoài báo
 
 Main tự chạy phần này như `clarify-task` (đọc qua `read_workflow`; Worker không có kênh hỏi người dùng):
 
-1. Nhắc lại ý định trong một câu. Tự tra trước, không hỏi điều grep được (`CLAUDE.md`, README, `git log`, docs).
+1. Nhắc lại ý định trong một câu. Tự tra trước, không hỏi điều grep được (`AGENTS.md` và bảng chỉ mục docs của nó, `CLAUDE.md` là fallback, README, `git log`, docs).
 2. Hỏi **cả vòng trong một tin**, **tối đa 5 câu**, đánh số, mỗi câu kèm đáp án đề xuất và lý do: mục tiêu thật, ràng buộc (và cái nào chỉ là cách làm hiện tại), tiêu chí thành công đo được, người dùng bị ảnh hưởng, thời hạn hoặc ngân sách.
 3. Việc có ≥3 mối quan tâm độc lập (ví dụ "nền tảng gồm chat, thanh toán, analytics") thì chia thành các brainstorm riêng trước, không tinh chỉnh chi tiết khi chưa chia.
 4. Đưa kết quả vào brief giao Worker (Objective, Premise tách ràng buộc có nguồn khỏi lựa chọn đang dùng, Excluded, Verification). Concurrency: `read-only`.

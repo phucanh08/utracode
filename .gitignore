@@ -2,3 +2,4 @@ node_modules/
 .team-test/
 .DS_Store
 *.log
+/plans/

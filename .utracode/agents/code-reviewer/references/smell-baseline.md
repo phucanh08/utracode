@@ -4,7 +4,7 @@ Trục này trả lời "code có theo chuẩn của repo không". Nó tách kh�
 
 ## Thứ tự áp dụng
 
-1. **Chuẩn của repo.** Tìm mọi tệp ghi cách viết code (`CODING_STANDARDS.md`, `CONTRIBUTING.md`, `CLAUDE.md`, ADR, lint config). Vi phạm chuẩn đã ghi là finding cứng; trích tệp và dòng quy tắc.
+1. **Chuẩn của repo.** Tìm mọi tệp ghi cách viết code (`CODING_STANDARDS.md`, `CONTRIBUTING.md`, `AGENTS.md`, `CLAUDE.md`, ADR, lint config). Vi phạm chuẩn đã ghi là finding cứng; trích tệp và dòng quy tắc.
 2. **Smell baseline** (bên dưới). Dùng khi repo không ghi gì, hoặc để bổ sung.
 
 Hai luật ràng buộc baseline:

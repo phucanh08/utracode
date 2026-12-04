@@ -1,6 +1,6 @@
 # Mẫu plan
 
-Plan là bản đồ tạm, không phải candidate: không commit trừ khi handoff giao. Ô chưa biết ghi `?`, không xoá cột.
+Plan là bản đồ tạm, không phải candidate: không commit trừ khi handoff giao. Plan và report ghi vào `plans/` là tạm; quyết định còn hiệu lực phải sang docs bền vững (ví dụ `docs/decisions/`) trước khi đóng plan. Ô chưa biết ghi `?`, không xoá cột.
 
 ## 1. Mẫu bảng item
 
@@ -9,6 +9,7 @@ Mỗi item là một brief tương lai. Item là **lát dọc**: cắt trọn m�
 ```
 # <outcome> · base `<sha>` · <YYYY-MM-DD HH:mm>
 Outcome & evidence: <kết quả quan sát được> — <lệnh/đo chứng minh>
+Docs impact: <doc cần sửa; quyết định nào sẽ thành ADR> | none
 Scope challenge: <HOLD | REDUCTION | EXPANSION> — <lý do>
 ```
 

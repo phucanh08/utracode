@@ -113,7 +113,7 @@ const check = await agent(
   `Chỉ đọc, không sửa tệp. Chuẩn bị cho một vòng triển khai.\n` +
   `1. head = git rev-parse HEAD (40 ký tự); branch = git branch --show-current; dirtyPaths = đường dẫn trong git status --porcelain.\n` +
   `2. base: ${baseArg ? `git rev-parse --verify "${baseArg}^{commit}" và trả SHA đầy đủ; không resolve được thì ok=false.` : `dùng chính head (run này chỉ review commit do nó tạo).`} Nếu base không phải tổ tiên của HEAD (git merge-base --is-ancestor) thì ok=false.\n` +
-  `3. testCommand và typecheckCommand: lệnh của repo (đọc package.json scripts, CLAUDE.md, Makefile); rỗng nếu không có. Chỉ nêu lệnh, chưa chạy.\n` +
+  `3. testCommand và typecheckCommand: lệnh của repo (đọc package.json scripts, AGENTS.md và bảng chỉ mục docs của nó (CLAUDE.md là fallback), Makefile); rỗng nếu không có. Chỉ nêu lệnh, chưa chạy.\n` +
   `ok=false kèm reason khi git lỗi hoặc đang merge/rebase dở (git ls-files --unmerged có kết quả).`,
   { agentType: "explorer", label: "Kiểm tra đầu vào", phase: "Kiểm tra đầu vào", schema: checkSchema },
 );
@@ -128,7 +128,7 @@ if (!check.ok || !sha.test(check.head) || !sha.test(check.base || check.head)) {
   );
 }
 const base = check.base || check.head;
-const commands = `Lệnh test: ${check.testCommand || "(chưa rõ, tự tìm trong package.json/CLAUDE.md)"}; typecheck: ${check.typecheckCommand || "(không có hoặc chưa rõ)"}.`;
+const commands = `Lệnh test: ${check.testCommand || "(chưa rõ, tự tìm trong package.json, AGENTS.md và bảng docs của nó, CLAUDE.md là fallback)"}; typecheck: ${check.typecheckCommand || "(không có hoặc chưa rõ)"}.`;
 
 // Bước 2: vòng triển khai. Một writer duy nhất; tester và reviewer luôn đọc commit đã ghim.
 phase("Vòng triển khai");

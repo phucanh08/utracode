@@ -12,7 +12,7 @@ Dùng cho `explore-codebase`, `brainstorm`, `research`. Câu hỏi của trinh s
 
 ## Thứ tự bắt buộc
 
-1. **Contract repo**: `CLAUDE.md`, README, doc kiến trúc. Dựng stack ledger từ artifact thật (manifest, lockfile, config, workflow CI, script), không từ tên thư mục. Phân loại repo từ evidence (app, service, library, plugin, CLI, monorepo).
+1. **Contract repo**: `AGENTS.md` và bảng chỉ mục docs của nó (`CLAUDE.md` là fallback), README, doc kiến trúc. Dựng stack ledger từ artifact thật (manifest, lockfile, config, workflow CI, script), không từ tên thư mục. Phân loại repo từ evidence (app, service, library, plugin, CLI, monorepo).
 2. **Reuse local** (trước hết): code kề tính năng, test, script, doc, config, validate env. Trả lời được: cái gì đã có, dùng lại được gì, extension point nào đang mở, cái gì thật sự thiếu. Grep/Glob là gia tốc; file chứng minh hành vi mới là bằng chứng.
 3. **Upstream** (chỉ khi local đã rõ): repo của framework/library, starter chính thức, ví dụ tích hợp gần nhất. Mục tiêu là bằng chứng dùng lại được, không phải cảm hứng. Lấy file raw (`WebFetch`, `gh api`); không tải cả repo vào checkout đang làm.
 4. **Docs đúng version**: domain chính thức, khớp version repo đang dùng (Context7 hoặc `WebFetch` domain chính thức). Ghi rõ đang đọc version nào. Kiểm: framework đã hỗ trợ sẵn chưa, API khuyến nghị hiện tại, caveat và migration. **Local mâu thuẫn docs thì local là sự thật hiện hành**; ghi mâu thuẫn vào brief.

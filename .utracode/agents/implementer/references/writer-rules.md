@@ -50,7 +50,7 @@ Regression test chưa từng đỏ trên code lỗi thì chưa phải proof.
 
 ## 3. Oracle độc lập
 
-Giá trị expected lấy theo thứ tự: quyết định trong brief → tiêu chí nghiệm thu → contract (README, CLAUDE.md, schema) → bug report → spec/docs → invariant của domain.
+Giá trị expected lấy theo thứ tự: quyết định trong brief → tiêu chí nghiệm thu → contract (README, AGENTS.md hoặc CLAUDE.md, schema) → bug report → spec/docs → invariant của domain.
 
 - Không lấy expected từ "code đang trả X". Không tính expected bằng chính thuật toán đang test. Dùng literal hoặc ví dụ tính tay, có nguồn.
 - Không nguồn nào chốt expected, hoặc spec và code mâu thuẫn mà brief chưa quyết → dừng và báo `[CẦN QUYẾT ĐỊNH]`. Không tự đúc contract để test chạy được.

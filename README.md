@@ -2,7 +2,7 @@
 
 Plugin Paseo điều phối nhiều agent theo vai trò (Main → lead → member) cho Codex và Claude. Plugin cung cấp `create_worker`, `create_workflow_maker`, `run_workflow`, thư viện agent và workflow đi kèm, cùng màn **Settings → Plugins → UtraCode** để xem và tuỳ chỉnh chúng.
 
-Tài liệu chi tiết (mô hình Worker, workflow, provider/model, resume, lưu run) nằm ở [OVERVIEW.md](OVERVIEW.md); README này chỉ đủ để bắt đầu.
+Tài liệu chi tiết (mô hình Worker, workflow, provider/model, resume, lưu run) nằm ở [docs/architecture.md](docs/architecture.md) và [docs/workflows.md](docs/workflows.md); mục lục ở [AGENTS.md](AGENTS.md). README này chỉ đủ để bắt đầu.
 
 ## Yêu cầu
 
@@ -13,7 +13,7 @@ Tài liệu chi tiết (mô hình Worker, workflow, provider/model, resume, lưu
 
 Repo này là một plugin Paseo (`id: utracode`, điểm vào `index.server.ts` và `index.client.tsx`). Quy trình cài plugin cục bộ vào Paseo **chưa được xác minh trong repo này**: hãy làm theo tài liệu của Paseo (skill `paseo-plugin` hoặc trang Plugins trong Paseo) và trỏ tới thư mục repo. Sau khi cài, mở **Settings → Plugins → UtraCode** để xem tab **Workflows** và **Agents**.
 
-Việc nên làm sau khi cài: gọi `run_workflow` hoặc `create_worker` với workflow `utracode:<id>` (xem danh sách trong [OVERVIEW.md](OVERVIEW.md#workflow-và-agent-đi-kèm)).
+Việc nên làm sau khi cài: gọi `run_workflow` hoặc `create_worker` với workflow `utracode:<id>` (xem danh sách trong [docs/workflows.md](docs/workflows.md)).
 
 ## Cấu trúc thư mục
 
@@ -26,7 +26,8 @@ Việc nên làm sau khi cài: gọi `run_workflow` hoặc `create_worker` với
 | `.utracode/agents/`, `.utracode/workflows/` | **Nguồn** của agent và workflow đi kèm |
 | `scripts/sync-agents.mjs` | Sinh các tệp `*.generated.ts` từ `.utracode/` |
 | `test/` | Test (`node --test`) |
-| `plans/` | Kế hoạch và báo cáo làm việc |
+| `docs/` | Tài liệu bền vững: kiến trúc, workflow, thuật ngữ, ADR |
+| `plans/` | Dùng tạm cho plan và báo cáo, gitignore (không commit) |
 
 ## Lệnh phát triển
 

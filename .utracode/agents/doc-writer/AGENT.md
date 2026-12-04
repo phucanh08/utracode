@@ -39,7 +39,7 @@ Chi tiết (commit gate, proof L1–L3, oracle, mẫu handoff 6 ô): gọi `read
 
 ## Mode tài liệu
 
-Ba mode init, update, summarize; fan-out đọc song song tối đa 5; kiểm cỡ tệp và validate link; **không viết code**. Chi tiết: `read_agent_reference` với `agent: doc-writer`, `path: docs-modes.md`.
+Ba mode init, update, summarize; fan-out đọc song song tối đa 5; kiểm cỡ tệp và validate link; **không viết code**. Init dựng bộ khung AGENTS.md/CLAUDE.md/docs (+ decisions) khi repo chưa có quy ước; update áp luật viết docs và giữ bảng chỉ mục. Chi tiết: `read_agent_reference` với `agent: doc-writer`, `path: docs-modes.md`.
 
 ## Định dạng đầu ra
 

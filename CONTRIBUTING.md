@@ -1,6 +1,6 @@
 # Đóng góp cho UtraCode
 
-Tổng quan kiến trúc và hành vi nằm ở [OVERVIEW.md](OVERVIEW.md); đọc nó trước khi sửa. Tệp này chỉ nói về cách làm việc trong repo.
+Mục lục tài liệu ở [AGENTS.md](AGENTS.md); kiến trúc và hành vi ở [docs/architecture.md](docs/architecture.md) và [docs/workflows.md](docs/workflows.md), đọc trước khi sửa. Tệp này chỉ nói về cách làm việc trong repo.
 
 ## Thiết lập
 
@@ -32,7 +32,7 @@ Bản đi kèm plugin nằm trong `.utracode/`:
 - Workflow script: `.utracode/workflows/<id>.workflow.js`.
 - ID là slug viết thường, tối đa 64 ký tự; mỗi tệp tối đa 128 KiB.
 
-Sau khi sửa, chạy `npm run sync:agents`, `npm test` và `npm run typecheck`. Thứ tự ưu tiên khi nạp (repo, host, đi kèm) và các giới hạn khác: xem mục "Tuỳ chỉnh workflow và agent" trong [OVERVIEW.md](OVERVIEW.md#tuỳ-chỉnh-workflow-và-agent). Thay đổi hành vi thì cập nhật OVERVIEW.md cùng PR.
+Sau khi sửa, chạy `npm run sync:agents`, `npm test` và `npm run typecheck`. Thứ tự ưu tiên khi nạp (repo, host, đi kèm) và các giới hạn khác: xem mục "Tuỳ chỉnh workflow và agent" trong [docs/architecture.md](docs/architecture.md#tuỳ-chỉnh-workflow-và-agent). Thay đổi hành vi thì sửa đúng doc trong `docs/` cùng PR (luật viết docs ở [AGENTS.md](AGENTS.md#luật-viết-docs)); quyết định đổi thì cập nhật [docs/decisions/](docs/decisions/README.md).
 
 ## Nhánh, commit và PR
 
