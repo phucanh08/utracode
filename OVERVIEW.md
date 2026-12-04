@@ -2,7 +2,7 @@
 
 UtraCode điều phối nhiều agent theo vai trò cho Paseo. Plugin không cài profile agent lên host: agent do plugin định nghĩa được `create_worker` dùng trực tiếp.
 
-- **Worker** là mẫu vai trò dùng khi tạo agent động qua `create_worker`. Worker tầng 1 và 2 có thể dùng `create_worker` để tạo Worker con trong cùng workspace. Worker tầng 3 trực tiếp xử lý phần việc. Số tầng lưu trong metadata của Worker và được kiểm tra khi dùng `create_worker`; agent Paseo thông thường không có metadata tầng.
+- **Worker** là mẫu vai trò dùng khi tạo agent động qua `create_worker`. Worker tầng 1 và 2 có thể dùng `create_worker` để tạo Worker con trong cùng workspace. Worker tầng 3 trực tiếp xử lý phần việc. Số tầng lưu trong metadata của Worker và được kiểm tra khi dùng `create_worker`; agent Paseo thông thường không có metadata tầng. Hướng dẫn ủy quyền (và bảng chọn model) chỉ do hook mở phiên thêm vào prompt đúng một lần, theo tầng thật; system prompt của Worker và `worker/AGENT.md` không lặp lại, và Worker không có công cụ `create_worker` (tầng 3, hoặc `allowSubWorkers: false`) chỉ nhận câu "không tạo agent con".
 - **WorkFlow Maker** ưu tiên thư mục workflow theo quy ước của kho mã, mặc định `.utracode/workflows/`. Khi repo chưa có workflow phù hợp, agent đọc bộ workflow đi kèm plugin và workflow tuỳ chỉnh trên host qua `read_workflow` và trả tham chiếu cho Main. Main dùng `create_workflow_maker` để khởi chạy agent này.
 
 Quy trình: với mỗi task, Main gọi `create_workflow_maker` để tìm hoặc tạo workflow phù hợp. Workflow khai báo agent `lead` và `team` (roster member); lead nhận roster trong handoff và gọi member khi cần theo mô hình Main → lead → member → trợ lý của member. Main hoặc lead dùng `create_worker` để dựng Worker từ định nghĩa agent (repo, rồi bản tuỳ chỉnh trên host, rồi bản đi kèm). Agent tạo qua `create_worker` bắt đầu ở tầng 1. Plugin không gắn gì vào profile của host; phiên bản cũ từng cài profile, và tab **Agents** hiện nút **Gỡ profile UtraCode cũ khỏi host** khi còn phát hiện chúng.
@@ -108,7 +108,7 @@ Agent có thể kèm thư mục `references/` (thư mục con tới 3 cấp, t�
 
 ## Tạo Worker
 
-Gọi `create_worker` với `title` và `task`; có thể thêm `workflow`, `agent`, `fork` và `provider`, `model`, `effort`. Vai trò chọn theo `agent`, rồi trường `agent` của workflow, và cung cấp hướng dẫn, mode, giới hạn công cụ và model mặc định. Mode `auto` ứng với `auto-review` trên Codex và `auto` trên Claude. Tiêu đề Worker động hiển thị model đã chọn.
+Gọi `create_worker` với `title` và `task`; có thể thêm `workflow`, `agent`, `fork`, `allowSubWorkers` và `provider`, `model`, `effort`. `allowSubWorkers: false` (mặc định `true`, giữ hành vi cũ) làm harness không cấp công cụ `create_worker` cho Worker con và mọi con cháu (metadata `utracode.noSubWorkers`), và `execute` từ chối nếu vẫn bị gọi; đây là cơ chế chặn thật, không chỉ lời dặn trong brief. Vai trò chọn theo `agent`, rồi trường `agent` của workflow, và cung cấp hướng dẫn, mode, giới hạn công cụ và model mặc định. Mode `auto` ứng với `auto-review` trên Codex và `auto` trên Claude. Tiêu đề Worker động hiển thị model đã chọn.
 
 ### Provider, model và effort
 

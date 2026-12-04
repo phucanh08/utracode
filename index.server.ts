@@ -14,7 +14,7 @@ import { clearPendingMessages, findMessageReceipts, notifyAgent, pendingMessageI
 import { createWorkerModelResolver, enabledProviders, isModelLimitError } from "./server/worker-model.ts";
 import { markInterruptedRuns, pruneRuns } from "./server/workflow/run-store.ts";
 import { canRunWorkflow, defineReadWorkflowResultTool, defineRunWorkflowTool, type WorkflowRunState } from "./server/workflow/tool.ts";
-import { agentProfiles, delegationInstructions, maxWorkerDepth, modeIds, readAgentReferenceToolName, teamInstructions, withToolRestrictions, worker, workerDepthKey, workerHandoff, workerSelection, workerSystemPrompt, withReferenceList, workerToolName, workflowMaker } from "./shared/profiles.ts";
+import { agentProfiles, maxWorkerDepth, noSubWorkersKey, workerTierInstructions, modeIds, readAgentReferenceToolName, teamInstructions, withToolRestrictions, worker, workerDepthKey, workerHandoff, workerSelection, workerSystemPrompt, withReferenceList, workerToolName, workflowMaker } from "./shared/profiles.ts";
 import { legacySystemPrompts } from "./shared/legacy-prompts.ts";
 
 const workflowMakerKey = "utracode.workflowMaker";
@@ -451,14 +451,19 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
       .describe("ID agent chuyên trách. Ghi đè agent mặc định của workflow."),
     fork: z.boolean().optional()
       .describe("Cho Worker con thừa kế context gần nhất của agent gọi. Mặc định kế thừa provider/model/effort của agent gọi, có thể ghi đè sang provider khác. Không dùng kèm agent hoặc workflow."),
+    allowSubWorkers: z.boolean().optional()
+      .describe("Mặc định true. Đặt false thì Worker con này và mọi con cháu không có công cụ create_worker (harness chặn, không chỉ nhắc trong brief)."),
     ...modelInput,
   }),
-  async execute({ title, task, workflow, agent: explicitAgent, fork, provider, model, effort }, { agent, paseo, signal }) {
+  async execute({ title, task, workflow, agent: explicitAgent, fork, allowSubWorkers, provider, model, effort }, { agent, paseo, signal }) {
     if (agent.metadata[workflowMakerKey] === true) {
       return { isError: true, text: "WorkFlow Maker không giao việc cho Worker." };
     }
     if (fork && (explicitAgent !== undefined || workflow !== undefined)) {
       return { isError: true, text: "fork dùng vai trò Worker động, không nhận agent hoặc workflow. Bỏ fork hoặc bỏ agent/workflow." };
+    }
+    if (agent.metadata[noSubWorkersKey] === true) {
+      return { isError: true, text: "Main đã tắt việc tạo Worker con cho Worker này. Tự xử lý phần việc được giao." };
     }
     const depth = agent.metadata[workerDepthKey];
     const parentDepth = depth === undefined ? 0 : depth;
@@ -533,7 +538,7 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
       prompt,
       ...(forkContext === undefined ? {} : { attachments: [{ type: "text" as const, mimeType: "text/plain" as const, title: "Context fork", text: forkContext, contextKind: "fork" as const }] }),
       config: agentLaunchConfig({ ...launch.config, systemPrompt, id: profile?.id, tools: profile?.tools, disallowedTools: profile?.disallowedTools }),
-      metadata: { [workerDepthKey]: parentDepth + 1, [notificationKey]: notification },
+      metadata: { [workerDepthKey]: parentDepth + 1, [notificationKey]: notification, ...(allowSubWorkers === false ? { [noSubWorkersKey]: true } : {}) },
     });
     watch(paseo, child, notification);
     return {
@@ -639,13 +644,12 @@ export default function contribute(server: PluginServerContext) {
       };
     }
 
-    const instructions = depth >= maxWorkerDepth
-      ? `Bạn là Worker tầng ${depth}. Hãy trực tiếp thực hiện phần việc được giao, không tạo agent con.`
-      : `Bạn là Worker tầng ${depth}. ${delegationInstructions}`;
+    const canDelegate = depth < maxWorkerDepth && request.metadata[noSubWorkersKey] !== true;
+    const instructions = workerTierInstructions(depth, canDelegate);
     return {
       ...request,
       appendSystemPrompt: [...(request.appendSystemPrompt ?? []), instructions, ...(disabledNotice ? [disabledNotice] : [])],
-      tools: depth < maxWorkerDepth ? [...tools, createWorker] : tools,
+      tools: canDelegate ? [...tools, createWorker] : tools,
     };
   });
 

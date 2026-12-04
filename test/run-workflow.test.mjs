@@ -18,7 +18,7 @@ import { workflowMetadataKey } from '../server/workflow/agents.ts';
 import { createRun, readResult, readRun, readSteps, runsRoot, updateRun } from '../server/workflow/run-store.ts';
 import { runWorkflow, sandboxFlags } from '../server/workflow/runner.ts';
 import { loadWorkflow, prepareWorkflow } from '../server/workflow/source.ts';
-import { agentProfiles, maxWorkerDepth, modeIds, roleOptions, withReferenceList, withToolRestrictions, workerDepthKey, workerHandoff, workerSystemPrompt, workflowMaker } from '../shared/profiles.ts';
+import { agentProfiles, maxWorkerDepth, modeIds, roleOptions, withReferenceList, withToolRestrictions, noSubWorkersKey, worker, workerDepthKey, workerHandoff, workerSystemPrompt, workflowMaker } from '../shared/profiles.ts';
 import { agentReferences } from '../server/agent-references.generated.ts';
 
 const callerId = 'caller';
@@ -3680,4 +3680,68 @@ test('P8 workflows load with valid frontmatter, and the new explorer and doc-wri
   const { systemPrompt } = fake.children.at(-1).request.config;
   assert.match(systemPrompt, /^- recon-protocol\.md$/m);
   assert.doesNotMatch(systemPrompt, /Red flags/);
+});
+
+// --- allowSubWorkers (O7) và prompt ủy quyền không trùng (O1/O2) ---
+const openTools = async (hooks, fake, metadata) => {
+  const request = { workspaceId, metadata, purpose: 'interactive', tools: [], appendSystemPrompt: [] };
+  const opened = await hooks.get('agent.open.before')({ request }, { paseo: fake.paseo });
+  return { names: opened.tools.map(({ name }) => name), appended: opened.appendSystemPrompt.join('\n\n') };
+};
+const occurrences = (text, needle) => text.split(needle).length - 1;
+
+test('allowSubWorkers=false: harness gives the child no create_worker, and execute refuses if called anyway', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo({ models: workerModels });
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const create = (input, agent = main) => execute(hooks, fake, agent, 'create_worker', { ...workerInput, ...claudeSelection, ...input });
+
+  // Mặc định giữ hành vi cũ: con tầng 1 vẫn có create_worker.
+  assert.ok(!(await create({})).isError);
+  assert.equal(fake.children[0].request.metadata[noSubWorkersKey], undefined);
+  assert.ok((await openTools(hooks, fake, fake.children[0].request.metadata)).names.includes('create_worker'));
+
+  const locked = await create({ allowSubWorkers: false });
+  assert.ok(!locked.isError, locked.text);
+  const metadata = fake.children[1].request.metadata;
+  assert.equal(metadata[noSubWorkersKey], true);
+  assert.equal(metadata[workerDepthKey], 1);
+  const { names, appended } = await openTools(hooks, fake, metadata);
+  assert.ok(!names.includes('create_worker'));
+  assert.match(appended, /không tạo agent con/);
+  assert.ok(!appended.includes('Khi công việc có phần nhỏ độc lập'));
+
+  // execute vẫn từ chối nếu bị gọi (kể cả khi tool được cấp nhầm).
+  const request = { ...structuredClone({ id: 'c', workspaceId, cwd: tmpdir(), metadata }), purpose: 'interactive', tools: [] };
+  const base = await hooks.get('agent.open.before')({ request: { ...request, metadata: { [workerDepthKey]: 1 } } }, { paseo: fake.paseo });
+  const tool = base.tools.find(({ name }) => name === 'create_worker');
+  const refused = await tool.execute(tool.input.parse({ ...workerInput, ...claudeSelection }), {
+    agent: { id: 'c', workspaceId, cwd: tmpdir(), metadata }, paseo: fake.paseo, signal: new AbortController().signal,
+  });
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /tắt việc tạo Worker con/);
+  assert.equal(fake.children.length, 2);
+});
+
+test('delegation guidance appears exactly once per worker prompt and tier 3 never gets it', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo({ models: workerModels });
+  const marker = 'Khi công việc có phần nhỏ độc lập';
+  const system = [worker, ...Object.values(agentProfiles).filter(({ id }) => id !== workflowMaker.id)]
+    .map((profile) => workerSystemPrompt(profile));
+  for (const prompt of system) assert.equal(occurrences(prompt, marker), 0);
+  assert.ok(!worker.systemPrompt.includes('create_worker'));
+
+  for (const depth of [1, 2]) {
+    const { appended } = await openTools(hooks, fake, { [workerDepthKey]: depth });
+    assert.equal(occurrences(appended, marker), 1, `tầng ${depth}`);
+    // Prompt cuối cùng (system + hook) chỉ có một bản.
+    assert.equal(occurrences(`${system[0]}\n\n${appended}`, marker), 1);
+    assert.equal(occurrences(`${system[0]}\n\n${appended}`, 'Tổng hợp kết quả của Worker con'), 1);
+    assert.equal(occurrences(`${system[0]}\n\n${appended}`, '| Mức | Loại việc | Gợi ý |'), 1);
+  }
+  const tier3 = await openTools(hooks, fake, { [workerDepthKey]: maxWorkerDepth });
+  assert.equal(occurrences(`${system[0]}\n\n${tier3.appended}`, marker), 0);
+  assert.ok(!/được tạo Worker|có thể dùng công cụ create_worker/.test(`${system[0]}\n\n${tier3.appended}`));
+  assert.match(tier3.appended, /không tạo agent con/);
 });
