@@ -3227,3 +3227,326 @@ test('P6b: after a 429 the fallback model never goes back to a disabled provider
   assert.ok(providers.every((provider) => provider.startsWith('claude/')), providers.join());
   assert.notEqual(providers[0], providers[1]);
 });
+
+// ---- P7: optimize-metric ----
+const optHead = 'a'.repeat(40);
+const optRun = (value) => ({ ran: true, exitCode: 0, output: `bench: ${value} ms`, value });
+const optPre = (patch = {}) => ({
+  head: optHead, branch: 'opt/x', branchCreated: false, dirtyPaths: [], unmerged: false,
+  logPath: '/repo/.git/utracode-optimize/opt-x.tsv', logInsideTree: false, priorLog: '',
+  metricRuns: [optRun(100), optRun(100)], guard: { ran: true, exitCode: 0, output: 'ok' }, reason: '', ...patch,
+});
+const optArgs = { metricCommand: 'npm run bench', direction: 'lower', scope: ['src/'], iterations: 1, guardCommand: 'npm test' };
+// Mỗi agent tốn 8 token để script phân biệt vòng mới (token tăng) với vòng replay từ cache (token không đổi).
+const optRespond = (handler) => fakePaseo({
+  waitForFinish(request) {
+    return { status: 'idle', lastMessage: JSON.stringify(handler(request.title, request)), final: { lastUsage: { inputTokens: 5, outputTokens: 3 } } };
+  },
+});
+// `head` là HEAD của repo giả lúc bắt đầu (run resume phải khớp HEAD sau các vòng keep đã cache).
+function optFake({ head: startHead = optHead, ...overrides } = {}) {
+  let head = startHead;
+  let measured = 0;
+  const r = {
+    pre: optPre(),
+    propose: (n) => ({ status: 'changed', description: `thay đổi ${n}`, hypothesis: 'h', files: ['src/a.ts'], question: '' }),
+    measure: (n) => 100 - 10 * n,
+    dirty: [' M src/a.ts'],
+    guard: () => ({ ran: true, exitCode: 0, output: 'pass 12' }),
+    remeasure: (n, value) => value,
+    commit: (n) => ({ sha: String(n).repeat(40), branch: 'opt/x', message: `perf: thay đổi ${n}`, treeClean: true, logAppended: true, failure: '' }),
+    discard: (n, current) => ({ restored: true, head: current, dirtyPaths: [], logAppended: true, failure: '' }),
+    ...overrides,
+  };
+  return optRespond((title) => {
+    if (title === 'Preflight') return r.pre;
+    const [, n, step] = title.match(/^Vòng (\d+): (.+)$/) ?? [];
+    const k = Number(n);
+    if (step === 'thay đổi') return r.propose(k);
+    if (step === 'đo') {
+      measured = r.measure(k);
+      return { head, dirtyPaths: r.dirty, ran: true, exitCode: 0, output: `bench: ${measured} ms`, value: measured };
+    }
+    if (step === 'guard') return r.guard(k);
+    if (step === 'đo lại') {
+      const value = r.remeasure(k, measured);
+      return { head, ran: true, exitCode: 0, output: `bench: ${value} ms`, value };
+    }
+    if (step === 'giữ') {
+      const out = r.commit(k);
+      if (out?.sha) head = out.sha;
+      return out;
+    }
+    if (step === 'bỏ') return r.discard(k, head);
+  });
+}
+const optLoad = () => loadWorkflow(tmpdir(), { name: 'utracode:optimize-metric' });
+const optSteps = (fake, round) => titlesOf(fake).filter((title) => title.startsWith(`Vòng ${round}: `)).map((title) => title.split(': ')[1]);
+const optLogLine = (fake, title) => requestOf(fake, title).prompt.match(/THÊM ĐÚNG MỘT dòng sau[^:]*: (.*)\n/)[1].split('\t');
+async function optStart(t, fake, args, resumeFromRunId) {
+  const { start, completed } = await resumeFixture(t, fake);
+  return completed(await start({ scriptPath: undefined, name: 'utracode:optimize-metric', args, ...(resumeFromRunId ? { resumeFromRunId } : {}) }));
+}
+
+test('optimize-metric preflight returns no_run without starting any round when the tree is dirty, on main, the metric fails or the log would dirty the tree', async () => {
+  const workflow = await optLoad();
+  for (const [label, pre, pattern] of [
+    ['cây bẩn', optPre({ dirtyPaths: ['?? plans/'] }), /Working tree chưa sạch/],
+    ['đang ở main', optPre({ branch: 'main' }), /nhánh main/],
+    ['đang ở master', optPre({ branch: 'master' }), /nhánh master/],
+    ['detached', optPre({ branch: '' }), /detached/],
+    ['merge dở', optPre({ unmerged: true }), /merge\/rebase/],
+    ['lệnh đo lỗi', optPre({ metricRuns: [{ ...optRun(100), exitCode: 2 }, optRun(100)] }), /Lệnh đo không chạy được/],
+    ['số bịa không có trong output', optPre({ metricRuns: [{ ...optRun(100), value: 42 }, optRun(100)] }), /Lệnh đo không chạy được/],
+    ['log trong cây', optPre({ logInsideTree: true }), /logPath/],
+  ]) {
+    const fake = optFake({ pre });
+    const result = await run(fake, '', { workflow, args: optArgs });
+    assert.equal(result.value.status, 'no_run', label);
+    assert.match(result.value.reason, pattern, label);
+    assert.deepEqual(titlesOf(fake), ['Preflight'], label);
+  }
+  const fake = optFake({ pre: optPre({ branch: 'main' }) });
+  await run(fake, '', { workflow, args: { ...optArgs, branch: 'opt/new' } });
+  assert.match(requestOf(fake, 'Preflight').prompt, /git switch -c "opt\/new"/);
+  assert.match(requestOf(fake, 'Preflight').prompt, /dirtyPaths rỗng/);
+});
+
+test('optimize-metric keeps a round only after another agent re-measures it, then commits only that round and updates the baseline', async () => {
+  const workflow = await optLoad();
+  const fake = optFake();
+  const result = await run(fake, '', { workflow, args: { ...optArgs, iterations: 2 } });
+  assert.deepEqual(titlesOf(fake).slice(0, 6), ['Preflight', 'Vòng 1: thay đổi', 'Vòng 1: đo', 'Vòng 1: guard', 'Vòng 1: đo lại', 'Vòng 1: giữ']);
+  const value = result.value;
+  assert.equal(value.status, 'done');
+  assert.equal(value.outcome, 'complete');
+  for (const key of ['outcome', 'candidate', 'scope', 'verification', 'unknownRisk', 'ownership']) assert.ok(key in value, key);
+  assert.equal(value.verification.baselineInitial.value, 100);
+  assert.equal(value.verification.baselineFinal.value, 80);
+  assert.deepEqual(value.verification.keptCommits.map(({ sha, before, after }) => [sha, before, after]), [['1'.repeat(40), 100, 90], ['2'.repeat(40), 90, 80]]);
+  assert.deepEqual(value.candidate, { sha: '2'.repeat(40), base: optHead, branch: 'opt/x' });
+  assert.equal(value.scope.range, `${optHead}..${'2'.repeat(40)}`);
+  assert.deepEqual(value.verification.rounds.map(({ decision, baseline, metric, remeasure }) => [decision, baseline, metric, remeasure]), [['keep', 100, 90, 90], ['keep', 90, 80, 80]]);
+  // Đo lại ở agent khác provider với implementer và không biết số của lần đo trước.
+  assert.match(requestOf(fake, 'Vòng 1: thay đổi').config.provider, /^claude\//);
+  assert.match(requestOf(fake, 'Vòng 1: đo lại').config.provider, /^codex\//);
+  assert.ok(!requestOf(fake, 'Vòng 1: đo lại').prompt.includes('90'));
+  const commit = requestOf(fake, 'Vòng 1: giữ').prompt;
+  assert.match(commit, /KHÔNG push/);
+  assert.match(commit, /- src\/a\.ts/);
+  assert.match(commit, /git add -- <path>/);
+  assert.match(requestOf(fake, 'Vòng 2: thay đổi').prompt, /Baseline hiện tại: 90/);
+  assert.match(requestOf(fake, 'Vòng 1: thay đổi').prompt, /KHÔNG commit/);
+});
+
+test('optimize-metric discards when the re-measure disagrees with the first measure and restores only the scope', async () => {
+  const workflow = await optLoad();
+  const fake = optFake({ remeasure: (n, value) => value + 5 });
+  const result = await run(fake, '', { workflow, args: optArgs });
+  assert.deepEqual(optSteps(fake, 1), ['thay đổi', 'đo', 'guard', 'đo lại', 'bỏ']);
+  assert.ok(!titlesOf(fake).includes('Vòng 1: giữ'));
+  const [row] = result.value.verification.rounds;
+  assert.equal(row.decision, 'discard');
+  assert.match(row.reason, /Đo lại lệch: 90 vs 95/);
+  assert.equal(result.value.verification.keptCommits.length, 0);
+  assert.equal(result.value.candidate.sha, optHead);
+  const restore = requestOf(fake, 'Vòng 1: bỏ').prompt;
+  assert.match(restore, /git restore --source=HEAD --staged --worktree -- "src\/"/);
+  assert.match(restore, /Không dùng git reset --hard, git clean/);
+  // Đo lại khớp nhưng không còn tốt hơn baseline quá minDelta thì cũng discard.
+  const slim = optFake({ measure: () => 70, remeasure: () => 70 });
+  const slimResult = await run(slim, '', { workflow, args: { ...optArgs, minDelta: 40 } });
+  assert.equal(slimResult.value.verification.rounds[0].decision, 'discard');
+  assert.match(slimResult.value.verification.rounds[0].reason, /Không tốt hơn baseline quá minDelta/);
+});
+
+test('optimize-metric runs the guard before the keep decision and discards on a red guard without re-measuring', async () => {
+  const workflow = await optLoad();
+  const fake = optFake({ guard: () => ({ ran: true, exitCode: 1, output: 'FAIL src/a.test.ts' }) });
+  const result = await run(fake, '', { workflow, args: optArgs });
+  assert.deepEqual(optSteps(fake, 1), ['thay đổi', 'đo', 'guard', 'bỏ']);
+  const [row] = result.value.verification.rounds;
+  assert.equal(row.decision, 'discard');
+  assert.equal(row.guard, 'fail');
+  assert.match(row.reason, /Guard đỏ \(exit 1\).*FAIL src\/a\.test\.ts/);
+  // Guard không chạy khi số đo chưa tốt hơn (đã chắc chắn discard), và bỏ hẳn khi không có guardCommand.
+  const flat = optFake({ measure: () => 100 });
+  const flatResult = await run(flat, '', { workflow, args: optArgs });
+  assert.deepEqual(optSteps(flat, 1), ['thay đổi', 'đo', 'bỏ']);
+  assert.equal(flatResult.value.verification.rounds[0].guard, 'skipped');
+  const noGuard = optFake();
+  const { guardCommand, ...withoutGuard } = optArgs;
+  const noGuardResult = await run(noGuard, '', { workflow, args: withoutGuard });
+  assert.ok(!titlesOf(noGuard).includes('Vòng 1: guard'));
+  assert.equal(noGuardResult.value.verification.rounds[0].guard, 'none');
+  assert.match(noGuardResult.value.unknownRisk.join('\n'), /Không có guard/);
+});
+
+test('optimize-metric needs a decision for a red baseline guard, a noisy metric, a boundary, a dirty tree after discard and a failed commit', async () => {
+  const workflow = await optLoad();
+  const idOf = async (fake, args = optArgs) => (await run(fake, '', { workflow, args })).value.questions[0].id;
+  const red = optFake({ pre: optPre({ guard: { ran: true, exitCode: 1, output: 'FAIL' } }) });
+  assert.equal(await idOf(red), 'opt-guard');
+  assert.deepEqual(titlesOf(red), ['Preflight']);
+  const noisy = optFake({ pre: optPre({ metricRuns: [optRun(100), optRun(130)] }) });
+  assert.equal(await idOf(noisy), 'opt-noisy');
+  assert.deepEqual(titlesOf(noisy), ['Preflight']);
+  assert.equal((await run(optFake({ pre: optPre({ metricRuns: [optRun(100), optRun(130)] }) }), '', { workflow, args: { ...optArgs, minDelta: 30 } })).value.status, 'done');
+  assert.equal(await idOf(optFake({ propose: () => ({ status: 'blocked', description: '', hypothesis: '', files: [], question: 'Đổi schema?' }) })), 'opt-boundary');
+  assert.equal(await idOf(optFake({ measure: () => 100, discard: (n, head) => ({ restored: true, head, dirtyPaths: ['?? build/out.js'], logAppended: true, failure: '' }) })), 'opt-dirty');
+  assert.equal(await idOf(optFake({ commit: () => ({ sha: '', branch: 'opt/x', message: '', treeClean: false, logAppended: false, failure: 'hook lỗi' }) })), 'opt-commit');
+  assert.equal(await idOf(optFake({ commit: () => ({ sha: optHead, branch: 'opt/x', message: 'x', treeClean: true, logAppended: true, failure: '' }) })), 'opt-commit');
+  const noIdea = await run(optFake({ propose: () => ({ status: 'no_idea', description: '', hypothesis: '', files: [], question: '' }) }), '', { workflow, args: optArgs });
+  assert.equal(noIdea.value.outcome, 'no_more_ideas');
+});
+
+test('optimize-metric rejects numbers missing from the raw output, unchanged trees, out-of-scope edits and repeated changes', async () => {
+  const workflow = await optLoad();
+  const reasonOf = async (overrides, args = optArgs) => (await run(optFake(overrides), '', { workflow, args })).value.verification.rounds[0].reason;
+  const fabricated = optRespond((title) => {
+    if (title === 'Preflight') return optPre();
+    if (title.endsWith('thay đổi')) return { status: 'changed', description: 'x', hypothesis: 'h', files: ['src/a.ts'], question: '' };
+    if (title.endsWith(': đo')) return { head: optHead, dirtyPaths: [' M src/a.ts'], ran: true, exitCode: 0, output: 'bench: 90 ms', value: 10 };
+    return { restored: true, head: optHead, dirtyPaths: [], logAppended: true, failure: '' };
+  });
+  assert.match((await run(fabricated, '', { workflow, args: optArgs })).value.verification.rounds[0].reason, /Phép đo không hợp lệ/);
+  assert.match(await reasonOf({ dirty: [] }), /Không có thay đổi nào/);
+  assert.match(await reasonOf({ dirty: [' M src/a.ts', ' M package.json'] }), /ngoài scope: package\.json/);
+  assert.doesNotMatch(await reasonOf({ dirty: ['?? src/new/file.ts'] }, { ...optArgs, scope: ['src/**/*.ts'] }), /ngoài scope/);
+  assert.match(await reasonOf({ dirty: ['?? lib/x.ts'] }, { ...optArgs, scope: ['src/**/*.ts'] }), /ngoài scope: lib\/x\.ts/);
+  // Lặp lại thay đổi đã thử (khác hoa/thường, khoảng trắng): discard ngay, không đo.
+  const repeat = optFake({ measure: () => 100, propose: (n) => ({ status: 'changed', description: n === 1 ? 'Inline  hàm hot' : 'inline hàm HOT', hypothesis: 'h', files: ['src/a.ts'], question: '' }) });
+  const result = await run(repeat, '', { workflow, args: { ...optArgs, iterations: 2 } });
+  assert.deepEqual(optSteps(repeat, 2), ['thay đổi', 'bỏ']);
+  assert.match(result.value.verification.rounds[1].reason, /Lặp lại thay đổi đã thử ở vòng 1/);
+});
+
+test('optimize-metric writes one complete log row per round and the restore/commit agents are told to append it outside the working tree', async () => {
+  const workflow = await optLoad();
+  const fake = optFake({ measure: (n) => (n === 1 ? 90 : 100) });
+  await run(fake, '', { workflow, args: { ...optArgs, iterations: 2 } });
+  const columns = ['round', 'decision', 'metric', 'baseline', 'delta', 'guard', 'remeasure', 'commit', 'files', 'change', 'reason'];
+  const keep = optLogLine(fake, 'Vòng 1: giữ');
+  assert.equal(keep.length, columns.length);
+  assert.deepEqual(keep.slice(0, 10), ['1', 'keep', '90', '100', '10', 'pass', '90', '{{SHA}}', 'src/a.ts', 'thay đổi 1']);
+  assert.match(keep[10], /Tốt hơn baseline 100 → 90/);
+  const discard = optLogLine(fake, 'Vòng 2: bỏ');
+  assert.equal(discard.length, columns.length);
+  assert.deepEqual(discard.slice(0, 10), ['2', 'discard', '100', '90', '-10', 'skipped', '-', '-', 'src/a.ts', 'thay đổi 2']);
+  assert.match(discard[10], /Không tốt hơn baseline quá minDelta/);
+  const prompt = requestOf(fake, 'Vòng 2: bỏ').prompt;
+  assert.ok(prompt.includes(columns.join('\t')));
+  assert.match(prompt, /\.git\/utracode-optimize\/opt-x\.tsv/);
+  assert.match(requestOf(fake, 'Preflight').prompt, /git rev-parse --git-path utracode-optimize/);
+  assert.match(requestOf(fake, 'Preflight').prompt, /ngoài working tree/);
+});
+
+test('optimize-metric hands the round log to the implementer so it never repeats an attempt, including the log of earlier runs', async () => {
+  const workflow = await optLoad();
+  const fake = optFake({ pre: optPre({ priorLog: 'round\tdecision\n1\tdiscard\tthử memoize hàm parse' }), measure: (n) => (n === 1 ? 90 : 100) });
+  await run(fake, '', { workflow, args: { ...optArgs, iterations: 3 } });
+  const first = requestOf(fake, 'Vòng 1: thay đổi').prompt;
+  assert.match(first, /thử memoize hàm parse/);
+  assert.match(first, /KHÔNG lặp lại thay đổi đã thử/);
+  const third = requestOf(fake, 'Vòng 3: thay đổi').prompt;
+  assert.match(third, /vòng 1: keep \| thay đổi 1 \| files: src\/a\.ts \| metric 90 \(baseline 100, Δ 10\)/);
+  assert.match(third, /vòng 2: discard \| thay đổi 2/);
+  assert.match(third, /thử memoize hàm parse/);
+  assert.match(third, /KHÔNG sửa lệnh đo, guard, test/);
+});
+
+test('optimize-metric returns continue after perRun rounds and resume replays the cache, does not count it, and carries on with the next round', async (t) => {
+  const first = optFake({ measure: () => 100 });
+  const args = { ...optArgs, iterations: 5, perRun: 2 };
+  const one = await optStart(t, first, args);
+  assert.equal(one.value.status, 'continue');
+  assert.equal(one.value.nextRound, 3);
+  assert.equal(one.value.verification.rounds.length, 2);
+  assert.match(one.value.resume, /resumeFromRunId/);
+  assert.match(one.value.resume, /CÙNG args/);
+  assert.equal(titlesOf(first).filter((title) => title.endsWith('thay đổi')).length, 2);
+
+  const second = optFake({ measure: () => 100 });
+  const two = await optStart(t, second, args, one.id);
+  assert.equal(two.value.status, 'continue');
+  assert.equal(two.value.nextRound, 5);
+  assert.equal(two.value.verification.rounds.length, 4);
+  assert.match(two.text, /bước dùng cache/);
+  // Preflight và vòng 1–2 dùng cache: chỉ vòng 3–4 chạy lại, vòng 3 thấy log của vòng 1–2.
+  assert.deepEqual(titlesOf(second), ['Vòng 3: thay đổi', 'Vòng 3: đo', 'Vòng 3: bỏ', 'Vòng 4: thay đổi', 'Vòng 4: đo', 'Vòng 4: bỏ']);
+  assert.match(requestOf(second, 'Vòng 3: thay đổi').prompt, /vòng 2: discard \| thay đổi 2/);
+
+  const third = optFake({ measure: () => 100 });
+  const three = await optStart(t, third, args, two.id);
+  assert.equal(three.value.status, 'done');
+  assert.equal(three.value.outcome, 'complete');
+  assert.deepEqual(titlesOf(third), ['Vòng 5: thay đổi', 'Vòng 5: đo', 'Vòng 5: bỏ']);
+  assert.equal(three.value.verification.rounds.length, 5);
+});
+
+test('optimize-metric stops after ten consecutive discards even across resumed runs, and a kept round resets the count', async (t) => {
+  const args = { ...optArgs, iterations: 30, perRun: 8 };
+  const first = optFake({ measure: () => 100 });
+  const one = await optStart(t, first, args);
+  assert.equal(one.value.status, 'continue');
+  assert.equal(one.value.nextRound, 9);
+  const second = optFake({ measure: () => 100 });
+  const two = await optStart(t, second, args, one.id);
+  assert.equal(two.value.status, 'done');
+  assert.equal(two.value.outcome, 'plateau');
+  assert.match(two.value.verification.stoppedBecause, /10 lần discard liên tiếp \(vòng 1–10\)/);
+  assert.equal(two.value.verification.rounds.length, 10);
+  assert.equal(titlesOf(second).filter((title) => title.endsWith('thay đổi')).length, 2);
+  // Vòng 4 giữ được nên đếm lại: 10 discard liên tiếp là vòng 5–14.
+  const measure = (n) => (n === 4 ? 90 : 100);
+  const reset1 = await optStart(t, optFake({ measure }), args);
+  assert.equal(reset1.value.status, 'continue');
+  const reset2 = await optStart(t, optFake({ measure, head: '4'.repeat(40) }), args, reset1.id);
+  assert.equal(reset2.value.outcome, 'plateau');
+  assert.match(reset2.value.verification.stoppedBecause, /vòng 5–14/);
+  assert.equal(reset2.value.verification.rounds.length, 14);
+});
+
+test('optimize-metric stops before another round when the token budget cannot cover one', async () => {
+  const workflow = await optLoad();
+  const fake = optFake();
+  const result = await run(fake, '', { workflow, args: { ...optArgs, iterations: 4 }, maxTokens: 60 });
+  assert.equal(result.value.outcome, 'budget');
+  assert.equal(result.value.verification.rounds.length, 1);
+  assert.match(result.value.verification.stoppedBecause, /Ngân sách token/);
+});
+
+test('optimize-metric validates args and provider selection before any agent runs', async () => {
+  const workflow = await optLoad();
+  const bad = async (patch, pattern) => {
+    const fake = optFake();
+    const result = await run(fake, '', { workflow, args: { ...optArgs, ...patch } });
+    assert.match(result.error, pattern, JSON.stringify(patch));
+    assert.equal(fake.children.length, 0);
+  };
+  await bad({ metricCommand: '' }, /args\.metricCommand/);
+  await bad({ direction: 'up' }, /args\.direction/);
+  await bad({ scope: undefined }, /args\.scope/);
+  await bad({ scope: ['../etc'] }, /args\.scope/);
+  await bad({ scope: ['/abs'] }, /args\.scope/);
+  await bad({ scope: ['src; rm -rf x'] }, /args\.scope/);
+  await bad({ iterations: 0 }, /args\.iterations/);
+  await bad({ perRun: 9 }, /args\.perRun/);
+  await bad({ minDelta: -1 }, /args\.minDelta/);
+  await bad({ logPath: '../x' }, /args\.logPath/);
+  await bad({ branch: 'main' }, /args\.branch/);
+  await bad({ implementer: codexSelection, verifier: codexSelection }, /provider khác implementer cho verifier/);
+  const pinned = optFake();
+  await run(pinned, '', { workflow, args: { ...optArgs, implementer: codexSelection } });
+  assert.match(requestOf(pinned, 'Vòng 1: đo lại').config.provider, /^claude\//);
+});
+
+test('P7 optimize-metric script and optimize-loop.md are bundled and the implementer points at them', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const read = await execute(hooks, fakePaseo(), main, 'read_agent_reference', { agent: 'implementer', path: 'optimize-loop.md' });
+  assert.ok(!read.isError, read.text);
+  for (const needle of ['git restore', 'minDelta', 'round', 'Không lặp lại', 'perRun', 'plateau', 'writer-rules.md']) assert.ok(read.text.includes(needle), needle);
+  assert.match(agentProfiles.implementer.systemPrompt, /optimize-loop\.md/);
+  assert.ok(await loadWorkflow(tmpdir(), { name: 'utracode:optimize-metric' }));
+});
