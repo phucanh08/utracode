@@ -2272,7 +2272,7 @@ test('Main instructions carry the brief fields, push authority and acceptance ch
   );
   const text = result.appendSystemPrompt.join('\n');
   for (const needle of ['Premise', 'Owned scope', 'Excluded', 'Authority', 'Concurrency', 'Verification', 'Handoff contract',
-    'chỉ cho push', 'git cat-file -e', 'git show --stat', 'hai writer', 'tự hỏi người dùng']) {
+    'chỉ cho push', 'git cat-file -e', 'git show --stat', 'hai writer', 'tự hỏi người dùng', 'clarify-task']) {
     assert.ok(text.includes(needle), needle);
   }
 });
@@ -2439,4 +2439,53 @@ test('workflow agent() steps list the agent references, and the bug-fixer refere
   for (const needle of ['Xong Phase 1', 'seam đúng', '[DEBUG-', 'writer-rules.md', 'Sửa lần ba']) assert.ok(loop.text.includes(needle), needle);
   const hitl = await execute(hooks, fake, main, 'read_agent_reference', { agent: 'bug-fixer', path: 'hitl-loop.template.sh' });
   assert.match(hitl.text, /KHÔNG phải workflow script/);
+});
+
+test('P5 plan-delivery workflows load, their references are bundled, and team instructions say three review rounds', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const call = (name, input) => execute(hooks, fake, main, name, input);
+
+  const listed = await call('read_workflow', {});
+  const bodies = {};
+  for (const id of ['plan-changes', 'clarify-task', 'commit-changes', 'prepare-pull-request', 'ship-pr']) {
+    assert.match(listed.text, new RegExp(`^- ${id} — `, 'm'), id);
+    const read = await call('read_workflow', { id });
+    assert.ok(!read.isError, read.text);
+    assert.ok(read.text.split('\n').length < 150, id);
+    bodies[id] = read.text;
+  }
+  for (const [id, needles] of Object.entries({
+    'plan-changes': ['EXPANSION', 'HOLD', 'REDUCTION', 'expand', 'contract', 'writer lease', '≥3 item', '[CẦN QUYẾT ĐỊNH]', 'trigger replan', 'CI'],
+    'clarify-task': ['Main tự chạy', '6 ô', 'tối đa 5 câu', 'đáp án đề xuất', 'grep'],
+    'commit-changes': ['writer-rules.md', 'Quét secret', 'rc', 'base..head', 'chưa có quyền'],
+    'prepare-pull-request': ['origin/<base>...origin/<head>', 'Quét secret', 'Summary', 'Evidence', 'Merge Danger', 'trạng thái push'],
+    'ship-pr': ['Preflight', 'Đỏ thì dừng', 'review-verify', 'sửa', 'bỏ qua', 'báo nhầm', 'chạy lại test', 'prepare-pull-request'],
+  })) {
+    for (const needle of needles) assert.ok(bodies[id].toLowerCase().includes(needle.toLowerCase()), `${id}: ${needle}`);
+  }
+
+  // Frontmatter hợp lệ với sync-agents: agent của từng workflow có thật.
+  const frontmatter = (text) => text.match(/^agent: (\S+)/m)?.[1];
+  for (const id of Object.keys(bodies)) assert.ok(agentProfiles[frontmatter(bodies[id])], id);
+
+  for (const [agent, files] of Object.entries({
+    planner: ['scope-challenge.md', 'plan-template.md', 'replan-triggers.md'],
+    'pr-writer': ['pr-template.md'],
+  })) {
+    const refs = await call('read_agent_reference', { agent });
+    for (const file of files) {
+      assert.match(refs.text, new RegExp(`^- ${file.replace('.', '\\.')}$`, 'm'), file);
+      assert.ok(agentReferences[agent][file].length > 200, file);
+      assert.ok(!(await call('read_agent_reference', { agent, path: file })).isError, file);
+    }
+  }
+  const template = await call('read_agent_reference', { agent: 'planner', path: 'plan-template.md' });
+  for (const needle of ['Test seam', 'Vấn đề', 'User stories', 'Quyết định triển khai', 'Quyết định test', 'Ngoài phạm vi']) assert.ok(template.text.includes(needle), needle);
+
+  for (const id of ['planner', 'pr-writer']) assert.ok(agentProfiles[id].systemPrompt.split('\n').length < 150, id);
+  const { teamInstructions } = await import('../shared/profiles.ts');
+  assert.match(teamInstructions, /tối đa ba vòng review → sửa/);
+  assert.doesNotMatch(teamInstructions, /hai vòng/);
 });

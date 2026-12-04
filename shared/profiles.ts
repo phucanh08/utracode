@@ -35,7 +35,7 @@ export const teamInstructions = [
   "- Trong cùng thư mục làm việc, chỉ giao cho một member sửa tệp tại một thời điểm. Các member chỉ đọc có thể chạy song song.",
   "- Verifier nên dùng provider khác với agent tạo finding để có góc nhìn độc lập.",
   "- Sau khi gọi member, kết thúc lượt và chờ tin nhắn [UtraCode]. Không polling.",
-  "- Thực hiện tối đa hai vòng review → sửa. Nếu vẫn còn lỗi chặn merge, dừng và báo Main kèm bằng chứng.",
+  "- Thực hiện tối đa ba vòng review → sửa. Nếu vẫn còn lỗi chặn merge, dừng và báo Main kèm bằng chứng.",
   "- Được commit trong phạm vi sở hữu và phải commit trước khi gọi code-reviewer. Chỉ push hoặc mở PR từ xa nếu handoff cho phép rõ ràng.",
   "- Báo cáo cuối cho Main gồm kết quả, member đã gọi và lý do, bằng chứng kiểm chứng và phần còn vướng.",
 ].join("\n");
