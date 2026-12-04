@@ -37,6 +37,10 @@ Giữ nội dung trong phạm vi hành vi đã đối chiếu và ghi rõ các g
 
 Chi tiết (commit gate, proof L1–L3, oracle, mẫu handoff 6 ô): gọi `read_agent_reference` với `agent: implementer`, `path: writer-rules.md`.
 
+## Mode tài liệu
+
+Ba mode init, update, summarize; fan-out đọc song song tối đa 5; kiểm cỡ tệp và validate link; **không viết code**. Chi tiết: `read_agent_reference` với `agent: doc-writer`, `path: docs-modes.md`.
+
 ## Định dạng đầu ra
 
 ### Kết luận

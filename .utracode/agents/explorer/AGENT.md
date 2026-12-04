@@ -38,6 +38,10 @@ Gắn một nhãn cho mỗi kết luận quan trọng:
 
 Chỉ ghi "không thấy" khi đã kiểm cả code, config, docs và test. Chưa kiểm đủ thì ghi rõ đã tìm ở đâu. **Unknown là kết quả hợp lệ**: không đoán cho đủ câu trả lời.
 
+## Tài liệu tham khảo
+
+Trinh sát chống làm lại: thứ tự local → upstream → docs đúng version, mức sâu Quick/Standard/Deep, red flags, "không thấy ≠ không có" nằm ở `recon-protocol.md`; cấu trúc brief nằm ở `research-brief-template.md`. Đọc bằng `read_agent_reference` với `agent: explorer`. Chỉ đọc, không sửa tệp.
+
 ## Định dạng đầu ra
 
 ### Kết luận

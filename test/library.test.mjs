@@ -385,8 +385,8 @@ test('agent references: bundled, host and repo layers are read in that precedenc
   const bundled = await agents.references('workflow-maker', cwd);
   assert.deepEqual(bundled, { source: 'bundled', files: ['workflow-template.md'] });
   assert.equal((await agents.readReference('workflow-maker', 'workflow-template.md', cwd)).text, bundledTemplate);
-  assert.equal(await agents.references('explorer', cwd), undefined);
-  assert.equal(await agents.readReference('explorer', 'x.md', cwd), undefined);
+  assert.equal(await agents.references('verifier', cwd), undefined);
+  assert.equal(await agents.readReference('verifier', 'x.md', cwd), undefined);
 
   // Bản tuỳ chỉnh trên host che bản đi kèm, gồm cả thư mục con.
   await writeReference(dataDir, 'workflow-maker', 'host.md', 'từ host');

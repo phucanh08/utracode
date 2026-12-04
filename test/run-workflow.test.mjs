@@ -1396,9 +1396,9 @@ test('create_worker and read_workflow use agents and workflows saved on the host
   assert.deepEqual(fake.children.at(-1).request.config, expectedConfig);
 
   // A custom definition overrides the bundled agent with the same ID.
-  await library.agents.save({ ...customAgent, id: 'explorer', mode: 'auto', disallowedTools: [] }, false);
-  assert.ok(!(await create({ agent: 'explorer' })).isError);
-  assert.equal(fake.children.at(-1).request.config.systemPrompt, workerSystemPrompt({ ...customAgent, id: 'explorer' }));
+  await library.agents.save({ ...customAgent, id: 'refactorer', mode: 'auto', disallowedTools: [] }, false);
+  assert.ok(!(await create({ agent: 'refactorer' })).isError);
+  assert.equal(fake.children.at(-1).request.config.systemPrompt, workerSystemPrompt({ ...customAgent, id: 'refactorer' }));
 
   // The repo layer wins over the host, and a repo file cannot grant bypass.
   const repoAgent = (mode) => `---\nname: explorer\ndescription: Repo\nmode: ${mode}\n---\n\nRepo explorer.\n`;
@@ -2168,7 +2168,7 @@ test('read_agent_reference lists, reads and refuses escapes; create_worker promp
   const missing = await call('read_agent_reference', { agent: 'ref-agent', path: 'nope.md' });
   assert.equal(missing.isError, true);
   assert.match(missing.text, /checklist\.md/);
-  assert.equal((await call('read_agent_reference', { agent: 'explorer' })).isError, true);
+  assert.equal((await call('read_agent_reference', { agent: 'verifier' })).isError, true);
 
   const created = await call('create_worker', { ...workerInput, agent: 'ref-agent', provider: 'codex', model: 'gpt-6.2-sol', effort: 'low' });
   assert.ok(!created.isError, created.text);
@@ -2178,7 +2178,7 @@ test('read_agent_reference lists, reads and refuses escapes; create_worker promp
   assert.match(systemPrompt, /^- sub\/deep\.md$/m);
   assert.ok(!systemPrompt.includes('NỘI DUNG BÍ MẬT CHECKLIST'));
   // Agent không có references giữ nguyên prompt cũ.
-  await call('create_worker', { ...workerInput, agent: 'explorer' });
+  await call('create_worker', { ...workerInput, agent: 'verifier' });
   assert.ok(!fake.children.at(-1).request.config.systemPrompt.includes('read_agent_reference'));
 });
 
@@ -3584,4 +3584,64 @@ test('review fixes: scope with brackets cannot crash the run, the changed files 
   const failed = optFake({ propose: () => ({ status: 'failed', description: 'x', hypothesis: '', files: [], question: '' }) });
   await run(failed, '', { workflow, args: optArgs });
   assert.match(requestOf(failed, 'Vòng 1: bỏ').prompt, /mọi file untracked.*NẰM TRONG phạm vi/);
+});
+
+test('P8 workflows load with valid frontmatter, and the new explorer and doc-writer references are bundled and readable', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const call = (name, input) => execute(hooks, fake, main, name, input);
+
+  const listed = await call('read_workflow', {});
+  const bodies = {};
+  for (const id of ['explore-codebase', 'update-documentation', 'brainstorm', 'research', 'retro']) {
+    assert.match(listed.text, new RegExp(`^- ${id} — `, 'm'), id);
+    const read = await call('read_workflow', { id });
+    assert.ok(!read.isError, read.text);
+    assert.ok(read.text.split('\n').length < 150, id);
+    assert.match(read.text, /^description: ".+"$/m, id);
+    const lead = read.text.match(/^agent: (\S+)/m)?.[1];
+    assert.ok(agentProfiles[lead], `${id}: lead ${lead}`);
+    for (const member of read.text.matchAll(/^ {2}- agent: (\S+)/gm)) assert.ok(agentProfiles[member[1]], `${id}: member ${member[1]}`);
+    bodies[id] = read.text;
+  }
+  assert.deepEqual(['explore-codebase', 'research'].map((id) => bodies[id].match(/^agent: (\S+)/m)[1]), ['explorer', 'explorer']);
+  assert.equal(bodies.brainstorm.match(/^agent: (\S+)/m)[1], 'planner');
+  assert.equal(bodies.retro.match(/^agent: (\S+)/m)[1], 'doc-writer');
+
+  for (const [id, needles] of Object.entries({
+    'explore-codebase': ['Quick', 'Standard', 'Deep', 'không chồng nhau', 'tối đa 4', 'local', 'upstream', 'docs đúng version', 'Relevant files', 'Unresolved questions', 'recon-protocol.md', 'research-brief-template.md'],
+    'update-documentation': ['init', 'update', 'summarize', 'tối đa 5', 'Không viết code', 'docs.maxLoc', 'link', 'docs-modes.md'],
+    brainstorm: ['Cấm triển khai', 'Main tự chạy', 'tối đa 5 câu', '2–3 phương án', 'Tranh luận', '[CẦN QUYẾT ĐỊNH]', 'plan-changes', 'planner'],
+    research: ['Chỉ nguồn gốc', 'tối đa khoảng 5', 'trích nguồn', 'plans/reports/', 'không có Write/Edit', 'doc-writer', 'Unresolved questions'],
+    retro: ['sprint', 'session', 'N/A', 'Không bịa số', 'Điều hướng', 'Automated check', 'cơ học', 'phán đoán', 'Steering file', 'Tool economy', 'No-op', 'Quyền truy cập thông tin', 'High'],
+  })) {
+    for (const needle of needles) assert.ok(bodies[id].toLowerCase().includes(needle.toLowerCase()), `${id}: ${needle}`);
+  }
+
+  for (const [agent, files] of Object.entries({
+    explorer: ['recon-protocol.md', 'research-brief-template.md'],
+    'doc-writer': ['docs-modes.md'],
+  })) {
+    const refs = await call('read_agent_reference', { agent });
+    for (const file of files) {
+      assert.match(refs.text, new RegExp(`^- ${file.replace('.', '\\.')}$`, 'm'), file);
+      assert.ok(agentReferences[agent][file].length > 500, file);
+      const read = await call('read_agent_reference', { agent, path: file });
+      assert.ok(!read.isError, read.text);
+      assert.equal(read.text, agentReferences[agent][file], file);
+    }
+    assert.ok(agentProfiles[agent].systemPrompt.split('\n').length < 150, agent);
+  }
+  const recon = agentReferences.explorer['recon-protocol.md'];
+  for (const needle of ['Quick', 'Standard', 'Deep', 'Reuse local', 'Upstream', 'Docs đúng version', 'không có nghĩa là "không có"', 'Red flags']) assert.ok(recon.includes(needle), needle);
+  const modes = agentReferences['doc-writer']['docs-modes.md'];
+  for (const needle of ['Mode init', 'Mode update', 'Mode summarize', '**tối đa 5**', 'Validate link']) assert.ok(modes.includes(needle), needle);
+
+  // create_worker liệt kê tên tệp nhưng không nhúng nội dung.
+  const created = await call('create_worker', { ...workerInput, agent: 'explorer', provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' });
+  assert.ok(!created.isError, created.text);
+  const { systemPrompt } = fake.children.at(-1).request.config;
+  assert.match(systemPrompt, /recon-protocol\.md/);
+  assert.doesNotMatch(systemPrompt, /Red flags/);
 });
