@@ -2466,6 +2466,14 @@ test('P5 plan-delivery workflows load, their references are bundled, and team in
     for (const needle of needles) assert.ok(bodies[id].toLowerCase().includes(needle.toLowerCase()), `${id}: ${needle}`);
   }
 
+  // Sửa theo review: quét nội dung đã stage + dải commit, review chưa xong không coi là sạch, nháp chưa push dùng SHA local.
+  assert.match(bodies['commit-changes'], /git diff --cached \| grep/);
+  assert.match(bodies['commit-changes'], /Quét dải commit/);
+  assert.match(bodies['ship-pr'], /no_review/);
+  assert.match(bodies['ship-pr'], /quét dải/i);
+  assert.match(bodies['prepare-pull-request'], /SHA local/);
+  assert.doesNotMatch(bodies['commit-changes'], /git diff -- <path> \| grep/);
+
   // Frontmatter hợp lệ với sync-agents: agent của từng workflow có thật.
   const frontmatter = (text) => text.match(/^agent: (\S+)/m)?.[1];
   for (const id of Object.keys(bodies)) assert.ok(agentProfiles[frontmatter(bodies[id])], id);

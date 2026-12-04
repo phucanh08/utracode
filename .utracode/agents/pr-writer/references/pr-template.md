@@ -51,4 +51,4 @@ Conventional commit `type(scope): mô tả`, dưới 72 ký tự, không số ph
 ```bash
 git diff origin/<base>...origin/<head> | grep -nE "(AKIA[0-9A-Z]{16}|api[_-]?key|token|password|secret|credential|private[_-]?key|-----BEGIN|(mongodb|postgres|mysql|redis)://)"
 ```
-Có kết quả thì dừng, không đưa giá trị khớp vào thân PR, báo Main.
+Xét từng dòng khớp: tên biến/hàm như `tokenCount`, `get_token` không phải secret. Chỉ dừng khi khớp là giá trị credential thật; khi đó không đưa giá trị vào thân PR, báo Main. Quét cả từng commit (`git log -p origin/<base>..origin/<head>`), vì secret thêm rồi xoá không hiện trong diff gộp.

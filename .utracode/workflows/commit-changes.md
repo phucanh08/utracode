@@ -9,19 +9,21 @@ Quy tắc commit gate (kiểm unmerged/staged, chỉ stage đúng path, kiểm r
 
 ## Các bước
 
-1. **Kiểm cổng** theo `writer-rules.md` mục 1. Có path staged hoặc thay đổi ngoài owned scope thì `BLOCKED` kèm `git status --porcelain`; không `stash`, `reset`, `clean`, `checkout --` hộ. Working tree trong scope đã sạch thì báo "không cần commit mới", không tạo commit rỗng.
+1. **Kiểm cổng** theo `writer-rules.md` mục 1. Có path **đã staged** ngoài owned scope thì `BLOCKED` kèm `git status --porcelain`; không `stash`, `reset`, `clean`, `checkout --` hộ. Thay đổi chưa staged ngoài scope thì không đụng, không stage, chỉ ghi vào "Ngoài scope" của kết quả. Working tree trong scope đã sạch thì không tạo commit rỗng, nhưng vẫn chạy bước 7 (quét dải) trước khi báo xong.
 2. Ghi `base=$(git rev-parse HEAD)` (hoặc base của handoff; phải là tổ tiên của HEAD). Đọc diff đủ để hiểu ý định: staged, unstaged, untracked, xoá, đổi tên.
-3. **Quét secret** trên đúng phần sắp stage, trước commit đầu:
+3. **Chia nhóm theo ý định**, không theo loại tệp: nền tảng/config trước phần phụ thuộc; mã nguồn và test chứng minh cùng hành vi đi chung; docs tách khi tự có nghĩa; tệp generated chỉ khi là deliverable. Một nhóm không kéo path ngoài scope. Không gộp cả cây thành một `chore`.
+4. **Quét secret trên nội dung đã stage** (bao cả tệp mới chưa theo dõi), ngay trước **mỗi** commit, không quét `git diff` chưa stage:
    ```bash
-   git diff -- <path> | grep -nE "(AKIA[0-9A-Z]{16}|api[_-]?key|token|password|secret|credential|private[_-]?key|-----BEGIN|(mongodb|postgres|mysql|redis)://)"
-   git status --porcelain -- <path> | grep -E "\.(env|pem|key|p12)$|credentials\.json|secrets\.json"
+   git add <path-nhóm>
+   git diff --cached | grep -nE "(AKIA[0-9A-Z]{16}|api[_-]?key|token|password|secret|credential|private[_-]?key|-----BEGIN|(mongodb|postgres|mysql|redis)://)"
+   git diff --cached --name-only | grep -E "\.(env|pem|key|p12)$|credentials\.json|secrets\.json"
    ```
-   Có khớp thật (không phải tên biến) thì `BLOCKED`, không đưa giá trị vào commit hay báo cáo.
-4. **Chia nhóm theo ý định**, không theo loại tệp: nền tảng/config trước phần phụ thuộc; mã nguồn và test chứng minh cùng hành vi đi chung; docs tách khi tự có nghĩa; tệp generated chỉ khi là deliverable. Một nhóm không kéo path ngoài scope. Không gộp cả cây thành một `chore`.
+   Có khớp thật (không phải tên biến như `tokenCount`) thì `BLOCKED`: `git restore --staged <path-nhóm>` (chỉ path vừa stage), không đưa giá trị vào commit hay báo cáo. Scanner lỗi cũng là `BLOCKED`.
 5. **Quality gate một lần** trước commit đầu bằng lệnh fast/unit trong brief hoặc `CLAUDE.md`. Không có lệnh hoặc không chạy được thì ghi `skipped` kèm lý do. Không chạy lane độc quyền (port, DB, full suite) nếu brief chưa cấp.
-6. **Commit từng nhóm**: `git add <path>...` → `git commit -m "type(scope): chủ đề" -m "vì sao nhóm này đi cùng"` → kiểm `rc` → `git show --stat HEAD` chỉ chứa path hợp lệ. Lặp cho nhóm tiếp.
-7. **Chốt candidate**: `git merge-base --is-ancestor "$base" HEAD`, `git log --oneline "$base"..HEAD`, `git diff --stat "$base" HEAD`.
-8. **Push chỉ khi brief của Main cấp rõ.** Remote không phải quyền push. Không có quyền thì ghi "chưa push — chưa có quyền". Không force push.
+6. **Commit từng nhóm**: (đã stage và quét ở bước 4) `git commit -m "type(scope): chủ đề" -m "vì sao nhóm này đi cùng"` → kiểm `rc` → `git show --stat HEAD` chỉ chứa path hợp lệ. Lặp cho nhóm tiếp.
+7. **Quét dải commit** (bắt buộc cả khi cây đã sạch và không có commit mới, vì commit trước đó chưa chắc được quét): `git log -p "$base"..HEAD | grep -nE "<mẫu ở bước 4>"` và quét từng commit, không chỉ diff gộp (secret thêm rồi xoá vẫn nằm trong lịch sử). Khớp thật thì `BLOCKED`, không push.
+8. **Chốt candidate**: `git merge-base --is-ancestor "$base" HEAD`, `git log --oneline "$base"..HEAD`, `git diff --stat "$base" HEAD`.
+9. **Push chỉ khi brief của Main cấp rõ.** Remote không phải quyền push. Không có quyền thì ghi "chưa push — chưa có quyền". Không force push.
 
 ## Kết luận và bàn giao
 
