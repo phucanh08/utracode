@@ -3642,6 +3642,6 @@ test('P8 workflows load with valid frontmatter, and the new explorer and doc-wri
   const created = await call('create_worker', { ...workerInput, agent: 'explorer', provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' });
   assert.ok(!created.isError, created.text);
   const { systemPrompt } = fake.children.at(-1).request.config;
-  assert.match(systemPrompt, /recon-protocol\.md/);
+  assert.match(systemPrompt, /^- recon-protocol\.md$/m);
   assert.doesNotMatch(systemPrompt, /Red flags/);
 });

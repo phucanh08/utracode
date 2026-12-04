@@ -23,7 +23,7 @@ Mode lấy từ handoff (`sprint` hoặc `session`); không nêu thì hỏi bằ
 
 Mục tiêu: đề xuất cải thiện **môi trường** của agent (tệp hướng dẫn, check, công cụ) để các lần sau chạy tốt hơn, không đánh giá con người.
 
-1. Đọc nguồn gốc của phiên Main chỉ định: log phiên, handoff, hội thoại, các commit và `git diff`. Không nêu thì dùng phiên hiện tại (Main đưa tóm tắt hoặc dùng `fork`). Không có nguồn đọc được thì dừng báo, không suy diễn.
+1. Đọc nguồn gốc của phiên Main chỉ định: log phiên, handoff, hội thoại, các commit và `git diff`. Không nêu thì dùng phiên hiện tại (Main đưa tóm tắt hoặc đường dẫn log/commit trong brief). Không có nguồn đọc được thì dừng báo, không suy diễn.
 2. Tìm ứng viên cải thiện theo các nhóm; mỗi nhóm chỉ ghi khi có **bằng chứng trong phiên** (trích đoạn hoặc bước cụ thể):
    - **Điều hướng**: mất lâu để tìm đúng tệp, phụ thuộc ẩn giữa các tệp → thêm con trỏ điều hướng (trong `CLAUDE.md`/`AGENTS.md`, chỉ trỏ tới tài liệu).
    - **Automated check**: agent mắc lỗi mà lint/typecheck/test/hook bắt được. Đọc lệnh check hiện có của repo trước (script `lint`/`check`, CI); check đã có nhưng chưa nối hoặc hỏng mới là phát hiện, đừng làm lại. Repo hoàn toàn không có guardrail (không hook, không CI chạy lint/typecheck/test) cũng là phát hiện.

@@ -19,7 +19,7 @@ Frontmatter: `description`, `agent` (lead), `team` (tuỳ chọn). Main hoặc W
 |---|---|---|
 | `clarify-task` | `planner` (khai báo) | **Main tự chạy**, hỏi người dùng trực tiếp: Task Contract 6 ô, mỗi vòng ≤5 câu kèm đáp án đề xuất, chưa đủ ô thì không giao writer. `mainInstructions` có một dòng trỏ tới nó |
 | `brainstorm` | `planner` | Phần hỏi mở đầu do Main làm (như `clarify-task`); Worker scout code và docs, đưa 2–3 phương án có trade-off, tranh luận rồi chốt (`[CẦN QUYẾT ĐỊNH]` khi người dùng chưa chọn). **Cấm triển khai**; kết thúc bằng một báo cáo và hỏi có chuyển sang `plan-changes` không |
-| `research` | `explorer` | Chỉ nguồn gốc (docs chính thức, source, spec), tối đa khoảng 5 lượt tìm, trích nguồn từng ý. `explorer` không có Write/Edit nên lead trả nội dung báo cáo, `doc-writer` (hoặc Main) ghi vào `plans/reports/` của repo đích |
+| `research` | `explorer` | Chỉ nguồn gốc (docs chính thức, source, spec), tối đa khoảng 5 lượt tìm, trích nguồn từng ý. `explorer` không có Write/Edit nên lead trả nội dung báo cáo, `doc-writer` ghi vào `plans/reports/` của repo đích khi brief yêu cầu lưu (lead gọi như member, hoặc Main giao sau) |
 | `explore-codebase` | `explorer` | Ước lượng quy mô, chia vùng thư mục không chồng nhau cho tối đa 4 `explorer` song song, ba mức sâu Quick/Standard/Deep; trinh sát chống làm lại (local → upstream → docs đúng version); trả brief 6 ô gắn nhãn evidence + *Relevant files* + *Unresolved questions* |
 | `plan-changes` | `planner` (chỉ đọc) | Scope challenge (EXPANSION/HOLD/REDUCTION), chẻ lát dọc có blocking edge (refactor rộng: expand → migrate → contract), Now/Next/Later với writer lease (mỗi checkout một writer), `[CẦN QUYẾT ĐỊNH]` khi ≥3 item hoặc chạm boundary; đầu vào có thể là log CI |
 | `implement-feature` | `implementer` | Gate plan và tiêu chí nghiệm thu trước khi code, vòng test → debug, review tối đa 3 vòng, sync-back |
@@ -50,7 +50,7 @@ Chạy bằng `run_workflow` trong sandbox; chi tiết ở **Workflow script**.
 
 ### Agent
 
-12 thư mục trong `.utracode/agents/`: `bug-fixer`, `code-reviewer`, `doc-writer`, `explorer`, `implementer`, `planner`, `pr-writer`, `refactorer`, `test-writer`, `verifier`, `workflow-maker` và `worker` (mẫu cho Worker động, không có mặc định). `explorer` và `planner` bị cấm Write/Edit; `verifier` chỉ có Read, Grep, Glob, Bash. Agent chỉ đọc không có Candidate trong handoff.
+12 thư mục trong `.utracode/agents/`: `bug-fixer`, `code-reviewer`, `doc-writer`, `explorer`, `implementer`, `planner`, `pr-writer`, `refactorer`, `test-writer`, `verifier`, `workflow-maker` và `worker` (mẫu cho Worker động, không có mặc định). `explorer` và `planner` bị cấm Write/Edit; `verifier` và `code-reviewer` chỉ có Read, Grep, Glob, Bash. Agent chỉ đọc không có Candidate trong handoff.
 
 ## Quy ước chung
 
@@ -85,7 +85,7 @@ Thứ tự ưu tiên khi nạp: repo, bản tuỳ chỉnh trên host, bản đi 
 
 - `create_worker` với `agent` tìm `.utracode/agents/<id>/AGENT.md` trong thư mục làm việc của agent gọi, rồi host, rồi bản đi kèm. Agent trong repo không được dùng mode `bypass`.
 - `create_worker` với `workflow` dạng `utracode:<id>` dùng bản tuỳ chỉnh trên host rồi bản đi kèm; ID không tiền tố tìm `.utracode/workflows/<id>.md` trong repo trước. Đường dẫn tệp vẫn được đọc từ repo.
-- `run_workflow` với `name` tìm script trong repo, rồi host, rồi bản đi kèm; `utracode:<name>` bỏ qua repo (và chạy bản đi kèm của plugin **đang cài**, có thể cũ hơn repo). `agentType` trong script theo cùng thứ tự với `agent`.
+- `run_workflow` với `name` tìm script trong repo, rồi host, rồi bản đi kèm; `utracode:<name>` bỏ qua repo, dùng bản tuỳ chỉnh trên host rồi bản đi kèm của plugin **đang cài** (có thể cũ hơn repo). `agentType` trong script theo cùng thứ tự với `agent`.
 - `read_workflow` và danh mục gửi cho WorkFlow Maker gồm cả workflow tuỳ chỉnh trên host; nếu `workflow-maker` có bản tuỳ chỉnh, `create_workflow_maker` dùng bản đó.
 
 Bản tuỳ chỉnh hoặc bản trong repo bị lỗi định dạng được đánh dấu **Lỗi**; công cụ dùng tới mục đó trả lỗi thay vì quay về bản mặc định. Bản lỗi ở lớp bị che khuất không ảnh hưởng lớp đang có hiệu lực. Workflow trên host có agent lead đã bị xoá cũng trả lỗi với `create_worker`, trừ khi truyền `agent`. Tệp Markdown không có YAML metadata trong `.utracode/workflows/` của repo bị bỏ qua.
@@ -180,7 +180,7 @@ Gộp `alp-autoresearch` và `alp-loop`; **ghi** vào repo nên có ràng buộc
 - **Preflight** (một `explorer`): cây sạch, không ở `main`/`master`/detached (hoặc `args.branch` để agent tạo nhánh khi cây sạch), đo baseline **hai lần** (output thô + số có trong output), guard xanh, log ngoài working tree. Không đạt thì `{ status: "no_run", reason }`. Hai lần đo lệch quá `minDelta` → `needs_decision` `opt-noisy`; guard đỏ ở baseline → `opt-guard`.
 - **Mỗi vòng**: `implementer` đề xuất **một** thay đổi nguyên tử trong scope (không commit, không đo, không sửa lệnh đo/guard/test; thấy bảng log để không lặp lại) → `explorer` đo một lần → `explorer` chạy guard → quyết định. **Keep** khi tốt hơn baseline quá `minDelta`, guard xanh và một `verifier` khác provider đo lại khớp trong `minDelta` và cũng tốt hơn baseline; khi đó `implementer` commit đúng path của vòng (không push) và ghi log kèm SHA. **Discard**: `git restore --source=HEAD --staged --worktree -- <scope>`, xoá file mới của vòng, kiểm cây sạch; HEAD đổi hay cây không sạch sau discard thì `needs_decision` `opt-dirty`.
 - **Log**: mặc định `utracode-optimize/<nhánh>.tsv` trong thư mục git (`git rev-parse --git-path`), ngoài cây nên không làm bẩn cây và không bị `git restore`. `args.logPath` nằm trong cây và không bị ignore thì `no_run`.
-- **Dừng**: đủ `iterations`, 10 discard liên tiếp (`plateau`, đếm cả qua resume), implementer hết ý tưởng, token không đủ một vòng (`budget`), hoặc hết `perRun` thì `{ status: "continue", nextRound, resume }`: chạy lại với `resumeFromRunId` và **cùng args**. Vòng cache khi resume không tính vào `perRun` (nhận biết bằng `budget.spent()` không đổi, nên mỗi bước thật phải tốn token). Preflight bị cache khi resume: sau `no_run` hoặc `opt-guard` hãy chạy mới. Mỗi vòng tối đa 5 agent nên `perRun` ≤ 8.
+- **Dừng**: đủ `iterations`, 10 discard liên tiếp (`plateau`, đếm cả qua resume), implementer hết ý tưởng, token không đủ một vòng (`budget`), hoặc hết `perRun` thì `{ status: "continue", nextRound, resume }`: chạy lại với `resumeFromRunId` và **cùng args**. Vòng cache khi resume không tính vào `perRun` (nhận biết bằng `budget.spent()` không đổi, nên mỗi bước thật phải tốn token; agent không báo usage thì `perRun` không được áp). Preflight bị cache khi resume: sau `no_run` hoặc `opt-guard` hãy chạy mới. Mỗi vòng tối đa 5 agent nên `perRun` ≤ 8.
 - Giới hạn: số đo là của agent, script chỉ kiểm số có trong output thô và bắt keep qua đo lại; thay đổi ngoài `scope` chỉ phát hiện bằng khớp path/glob đơn giản trên `git status` do agent trả, và phần ngoài scope không được tự khôi phục sau discard (`opt-dirty`).
 
 ### Lưu run và dọn dẹp
