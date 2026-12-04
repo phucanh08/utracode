@@ -26,29 +26,6 @@ export const defaultWorkflows = [
     "content": "---\ndescription: \"Khảo sát kiến trúc của repo hoặc lần theo luồng xử lý của một tính năng.\"\nagent: explorer\n---\n\n# Khảo sát codebase\n\n## Các bước\n\n1. Đọc hướng dẫn của repo, cấu trúc thư mục và manifest cần thiết để xác định dự án, điểm vào và cách chạy.\n2. Tìm định nghĩa, call site và test bằng tên tính năng hoặc thuật ngữ của repo. Với monorepo, xác định package tham gia và ranh giới giữa các package.\n3. Lần theo một luồng đại diện từ đầu vào đến đầu ra. Ghi nơi dữ liệu được kiểm tra, biến đổi và lưu, nếu có.\n4. Đối chiếu luồng với test, cấu hình hoặc ít nhất một call site khác. Ghi rõ các nhánh chưa xác minh.\n\n## Kết luận và bàn giao\n\n### Kết luận\n\nTrả lời trực tiếp câu hỏi của Main và nêu phạm vi đã khảo sát.\n\n### Kết quả\n\nGửi bản đồ luồng hoặc thành phần, kèm vị trí `tệp:dòng` và lý do mỗi vị trí liên quan.\n\n### Kiểm chứng\n\nLiệt kê bằng chứng đã đối chiếu và câu hỏi còn mở.\n"
   },
   {
-    "id": "fix-bug",
-    "description": "Chẩn đoán và sửa lỗi có triệu chứng rõ ràng, kèm kiểm tra regression.",
-    "agent": "bug-fixer",
-    "team": [
-      {
-        "agent": "explorer",
-        "role": "Khoanh vùng code",
-        "when": "chưa rõ phần code liên quan đến triệu chứng"
-      },
-      {
-        "agent": "test-writer",
-        "role": "Viết test tái hiện lỗi",
-        "when": "cần regression test tái hiện lỗi trước khi sửa"
-      },
-      {
-        "agent": "code-reviewer",
-        "role": "Review bản sửa",
-        "when": "bản sửa đã qua kiểm tra và cần review"
-      }
-    ],
-    "content": "---\ndescription: \"Chẩn đoán và sửa lỗi có triệu chứng rõ ràng, kèm kiểm tra regression.\"\nagent: bug-fixer\nteam:\n  - agent: explorer\n    role: Khoanh vùng code\n    when: chưa rõ phần code liên quan đến triệu chứng\n  - agent: test-writer\n    role: Viết test tái hiện lỗi\n    when: cần regression test tái hiện lỗi trước khi sửa\n  - agent: code-reviewer\n    role: Review bản sửa\n    when: bản sửa đã qua kiểm tra và cần review\n---\n\n# Sửa lỗi\n\n## Các bước\n\n1. Đối chiếu hành vi kỳ vọng và thực tế, đầu vào và môi trường. Gọi `explorer` khi chưa rõ phần code liên quan.\n2. Tái hiện lỗi qua đường vào gần với hành vi người dùng. Dùng test sẵn có hoặc gọi `test-writer` khi cần test mới. Xác nhận test đỏ vì đúng lỗi trước khi sửa. Nếu chưa thể tái hiện, ghi điều kiện còn thiếu và bằng chứng hiện có.\n3. Lead xác định nguyên nhân, tự sửa rồi chạy lại để xác nhận test xanh. Chạy thêm các kiểm tra liên quan.\n4. Gọi `code-reviewer` khi cần review bản sửa và ghi kết quả kiểm chứng cuối.\n\n## Kết luận và bàn giao\n\n### Kết luận\n\nNêu lỗi đã được xác minh là đã sửa hay còn cần kiểm chứng.\n\n### Kết quả\n\nGửi nguyên nhân, tệp thay đổi và tóm tắt bản sửa cho Main.\n\n### Kiểm chứng\n\nGhi lệnh chạy, kết quả trước và sau nếu có, cùng phần chưa xác minh.\n"
-  },
-  {
     "id": "implement-feature",
     "description": "Triển khai tính năng mới hoặc thay đổi hành vi có chủ đích, kèm test và review.",
     "agent": "implementer",

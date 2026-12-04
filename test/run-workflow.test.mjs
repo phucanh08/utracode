@@ -2126,3 +2126,167 @@ test('Main instructions carry the brief fields, push authority and acceptance ch
     assert.ok(text.includes(needle), needle);
   }
 });
+
+const fixSha = 'c'.repeat(40);
+const fixLoop = { ok: true, command: 'node repro.mjs', output: 'FAIL: expected 3 got 2', deterministic: true, reproRate: '', methodsTried: ['test'], reason: '' };
+const fixBaseline = {
+  ok: true, minimalCommand: 'node min.mjs', minimalOutput: 'FAIL', originalOutput: 'FAIL: expected 3 got 2', symptomMatched: true,
+  sensitive: false, sensitiveReason: '', baseSha: 'a'.repeat(40), branch: 'feat/x', dirtyPaths: ['plans/'], reason: '',
+};
+const fixHypotheses = { hypotheses: ['H1', 'H2', 'H3'].map((id) => ({ id, claim: `claim ${id}`, prediction: `nếu ${id} thì ...`, probe: `probe ${id}` })) };
+const fixAttempt = (patch = {}) => ({
+  status: 'fixed', rootCause: 'off-by-one', summary: 'sửa', changedFiles: ['src/a.ts', 'test/a.test.mjs'],
+  regression: { added: true, test: 'test/a.test.mjs', seamNote: '', redOutput: 'RED', greenOutput: 'GREEN' },
+  mutation: { done: false, mutate: '', redOutput: '', restored: false, greenOutput: '' },
+  loopOutputAfter: 'ok', debugGrep: '', commit: { sha: fixSha, base: 'a'.repeat(40), branch: 'feat/x', message: 'fix: x' },
+  failure: '', question: '', ...patch,
+});
+const fixVerify = { verdict: 'pass', checks: [{ name: 'loop', command: 'node repro.mjs', output: 'ok', passed: true }], headSha: fixSha, shaReadable: true, debugTagsFound: false, notes: '' };
+function fixBugFake(overrides = {}) {
+  const responses = { loop: fixLoop, baseline: fixBaseline, hypotheses: fixHypotheses, verify: fixVerify, attempt: () => fixAttempt(), ...overrides };
+  return fakePaseo({
+    waitForFinish({ title }) {
+      let response;
+      if (title === 'Dựng vòng phản hồi') response = responses.loop;
+      else if (title === 'Thu nhỏ repro và baseline') response = responses.baseline;
+      else if (title === 'Lập giả thuyết') response = responses.hypotheses;
+      else if (title.startsWith('Kiểm giả thuyết')) response = { id: title.slice(-2), verdict: title.endsWith('H1') ? 'confirmed' : 'refuted', evidence: 'out', suggestedSeam: 'src/a.ts' };
+      else if (title.startsWith('Sửa lần')) response = responses.attempt(Number(title.slice(-1)));
+      else if (title === 'Verify chéo') response = responses.verify;
+      return { status: 'idle', lastMessage: JSON.stringify(response) };
+    },
+  });
+}
+const fixArgs = { symptom: 'Tổng đơn hàng sai khi có 3 mục' };
+
+test('fix-bug stops with needs_decision before any hypothesis when no red command can be built', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:fix-bug' });
+  for (const [name, loop] of [
+    ['not ok', { ...fixLoop, ok: false, command: '', reason: 'Cần log production', methodsTried: ['test', 'curl'] }],
+    ['flaky without rate', { ...fixLoop, deterministic: false, reproRate: '' }],
+  ]) {
+    const fake = fixBugFake({ loop });
+    const result = await run(fake, '', { workflow, args: fixArgs });
+    assert.equal(result.value.status, 'needs_decision', name);
+    assert.equal(result.value.questions[0].id, 'loop-env', name);
+    assert.deepEqual(fake.children.map(({ request }) => request.title), ['Dựng vòng phản hồi'], name);
+  }
+  const bad = await run(fixBugFake(), '', { workflow, args: {} });
+  assert.match(bad.error, /args\.symptom/);
+  const same = await run(fixBugFake(), '', { workflow, args: { ...fixArgs, fixer: codexSelection, verifier: codexSelection } });
+  assert.match(same.error, /provider khác bên sửa/);
+});
+
+test('fix-bug runs all five steps, one writer, cross-provider verify of the committed SHA, 6-box handoff', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:fix-bug' });
+  const fake = fixBugFake();
+  const listReferences = async (id) => id === 'bug-fixer' ? ['diagnosis-loop.md', 'hitl-loop.template.sh'] : [];
+  const result = await run(fake, '', { workflow, args: { ...fixArgs, scope: 'src/' }, listReferences });
+  assert.deepEqual(fake.children.map(({ request }) => request.title), [
+    'Dựng vòng phản hồi', 'Thu nhỏ repro và baseline', 'Lập giả thuyết',
+    'Kiểm giả thuyết H1', 'Kiểm giả thuyết H2', 'Kiểm giả thuyết H3', 'Sửa lần 1', 'Verify chéo',
+  ]);
+  const value = result.value;
+  assert.equal(value.status, 'done');
+  assert.equal(value.outcome, 'complete');
+  assert.deepEqual(value.candidate, { sha: fixSha, base: 'a'.repeat(40), branch: 'feat/x' });
+  assert.equal(value.verification.proofLevel, 'L2');
+  assert.equal(value.ownership.state, 'released');
+  for (const key of ['scope', 'unknownRisk', 'hypotheses']) assert.ok(key in value, key);
+  assert.equal(value.hypotheses.filter(({ verdict }) => verdict === 'confirmed').length, 1);
+
+  const requests = fake.children.map(({ request }) => request);
+  const fixerRequest = requests.find(({ title }) => title === 'Sửa lần 1');
+  const verifyRequest = requests.find(({ title }) => title === 'Verify chéo');
+  // Bước agent() của workflow nhận danh sách tệp references như create_worker (chỉ tên, không nhúng nội dung).
+  assert.match(fixerRequest.config.systemPrompt, /## Tài liệu tham khảo của agent[\s\S]*- hitl-loop\.template\.sh/);
+  assert.doesNotMatch(fixerRequest.config.systemPrompt, /Xong Phase 1/);
+  assert.doesNotMatch(probesSystemPrompt(requests), /Tài liệu tham khảo của agent/);
+  assert.match(fixerRequest.prompt, /KHÔNG push/);
+  assert.match(fixerRequest.prompt, /src\//);
+  assert.match(fixerRequest.prompt, /plans\//);
+  assert.ok(requests.filter(({ title }) => title.startsWith('Sửa lần')).length === 1);
+  // Bên sửa là Claude (mặc định bug-fixer), verifier phải sang Codex và đọc đúng SHA, chạy lại lệnh gốc.
+  assert.match(fixerRequest.config.provider, /^claude\//);
+  assert.match(verifyRequest.config.provider, /^codex\//);
+  assert.ok(verifyRequest.prompt.includes(fixSha));
+  assert.ok(verifyRequest.prompt.includes(fixLoop.command));
+  assert.match(verifyRequest.prompt, /DEBUG-/);
+  // Bước kiểm giả thuyết dùng agent chỉ đọc.
+  const probes = requests.filter(({ title }) => title.startsWith('Kiểm giả thuyết'));
+  assert.equal(probes.length, 3);
+  for (const { prompt } of probes) assert.match(prompt, /Chỉ đọc repo/);
+  assert.ok(fake.maxActive() <= 4);
+});
+
+function probesSystemPrompt(requests) {
+  return requests.find(({ title }) => title.startsWith('Kiểm giả thuyết')).config.systemPrompt;
+}
+
+test('fix-bug requires mutation proof for sensitive code and retries when it is missing', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:fix-bug' });
+  const mutation = { done: true, mutate: 'đổi >= thành >', redOutput: 'RED', restored: true, greenOutput: 'GREEN' };
+  const fake = fixBugFake({
+    baseline: { ...fixBaseline, sensitive: true, sensitiveReason: 'auth' },
+    attempt: (number) => number === 1 ? fixAttempt() : fixAttempt({ mutation }),
+  });
+  const result = await run(fake, '', { workflow, args: fixArgs });
+  assert.equal(result.value.status, 'done');
+  assert.equal(result.value.verification.proofLevel, 'L3');
+  assert.deepEqual(fake.children.map(({ request }) => request.title).filter((title) => title.startsWith('Sửa lần')), ['Sửa lần 1', 'Sửa lần 2']);
+  assert.match(result.value.unknownRisk.join('\n'), /1 lần sửa trước thất bại/);
+  assert.match(fake.children.find(({ request }) => request.title === 'Sửa lần 2').request.prompt, /MUTATE→RED→RESTORE→GREEN/);
+});
+
+test('fix-bug asks for a decision after three failed fixes and resume with args.decisions reuses diagnosis steps', async (t) => {
+  const fake = fixBugFake({ attempt: () => fixAttempt({ status: 'failed', failure: 'vẫn đỏ', commit: { sha: '', base: '', branch: '', message: '' } }) });
+  const { start, completed } = await resumeFixture(t, fake);
+  const first = await completed(await start({ scriptPath: undefined, name: 'utracode:fix-bug', args: fixArgs }));
+  assert.equal(first.value.status, 'needs_decision');
+  assert.equal(first.value.questions[0].id, 'fix-architecture');
+  assert.equal(first.value.context.attempts.length, 3);
+  // Qua run_workflow thật, thư viện agent cấp danh sách references đi kèm.
+  assert.match(fake.children[0].request.config.systemPrompt, /- hypotheses-instrument\.md/);
+  assert.match(first.text, /CẦN QUYẾT ĐỊNH/);
+  const titles = () => fake.children.map(({ request }) => request.title);
+  assert.equal(titles().filter((title) => title.startsWith('Sửa lần')).length, 3);
+  assert.ok(!titles().includes('Verify chéo'));
+
+  // Lần sau sửa được: các bước chẩn đoán dùng cache, chỉ bước sửa và verify chạy lại.
+  const second = fixBugFake();
+  const resumed = await runFixResume(t, second, first.id);
+  assert.equal(resumed.value.status, 'done');
+  assert.match(resumed.text, /6 bước dùng cache/);
+  assert.deepEqual(second.children.map(({ request }) => request.title), ['Sửa lần 1', 'Verify chéo']);
+  assert.ok(second.children[0].request.prompt.includes('fix-architecture: Thử hướng khác'));
+});
+
+async function runFixResume(t, fake, resumeFromRunId) {
+  const { start, completed } = await resumeFixture(t, fake);
+  return completed(await start({
+    scriptPath: undefined, name: 'utracode:fix-bug', resumeFromRunId,
+    args: { ...fixArgs, decisions: { 'fix-architecture': 'Thử hướng khác' } },
+  }));
+}
+
+test('fix-bug verifier switches provider when the fixer is pinned to codex', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:fix-bug' });
+  const fake = fixBugFake();
+  await run(fake, '', { workflow, args: { ...fixArgs, fixer: codexSelection } });
+  const verify = fake.children.map(({ request }) => request).find(({ title }) => title === 'Verify chéo');
+  assert.match(verify.config.provider, /^claude\//);
+});
+
+test('workflow agent() steps list the agent references, and the bug-fixer references are bundled', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const listed = await execute(hooks, fake, main, 'read_agent_reference', { agent: 'bug-fixer' });
+  for (const file of ['diagnosis-loop.md', 'hypotheses-instrument.md', 'hitl-loop.template.sh']) {
+    assert.match(listed.text, new RegExp(`^- ${file.replace('.', '\\.')}$`, 'm'), file);
+  }
+  const loop = await execute(hooks, fake, main, 'read_agent_reference', { agent: 'bug-fixer', path: 'diagnosis-loop.md' });
+  for (const needle of ['Xong Phase 1', 'seam đúng', '[DEBUG-', 'writer-rules.md', 'Sửa lần ba']) assert.ok(loop.text.includes(needle), needle);
+  const hitl = await execute(hooks, fake, main, 'read_agent_reference', { agent: 'bug-fixer', path: 'hitl-loop.template.sh' });
+  assert.match(hitl.text, /KHÔNG phải workflow script/);
+});
