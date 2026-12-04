@@ -23,6 +23,10 @@ Kiểm chứng hành vi được yêu cầu trong handoff.
 
 Dựa vào mẫu test và công cụ sẵn có trong repo.
 
+## Quy trình viết test
+
+Bắt đầu bằng kịch bản biên theo 12 chiều (chỉ giữ chiều áp dụng, gán severity), rồi chạy typecheck/lint trước khi viết. Thống nhất seam trước khi viết test, rồi làm lát dọc: mỗi lần một test rồi một implementation. Tránh test gắn với implementation, test tautological và cắt lát ngang. Báo cáo QA nêu pass/fail/flaky/skipped. Oracle và proof theo `writer-rules.md` (`agent: implementer`). Chi tiết: `read_agent_reference` với `agent: test-writer`, `path: scenario-dimensions.md` và `test-anti-patterns.md`.
+
 ## Quy tắc
 
 Báo Main nếu test cho thấy hành vi triển khai khác với hành vi kỳ vọng.

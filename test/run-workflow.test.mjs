@@ -18,7 +18,8 @@ import { workflowMetadataKey } from '../server/workflow/agents.ts';
 import { createRun, readResult, readRun, readSteps, runsRoot, updateRun } from '../server/workflow/run-store.ts';
 import { runWorkflow, sandboxFlags } from '../server/workflow/runner.ts';
 import { loadWorkflow, prepareWorkflow } from '../server/workflow/source.ts';
-import { agentProfiles, maxWorkerDepth, modeIds, roleOptions, withToolRestrictions, workerDepthKey, workerHandoff, workerSystemPrompt, workflowMaker } from '../shared/profiles.ts';
+import { agentProfiles, maxWorkerDepth, modeIds, roleOptions, withReferenceList, withToolRestrictions, workerDepthKey, workerHandoff, workerSystemPrompt, workflowMaker } from '../shared/profiles.ts';
+import { agentReferences } from '../server/agent-references.generated.ts';
 
 const callerId = 'caller';
 const workspaceId = 'workspace';
@@ -30,12 +31,23 @@ const notificationKey = 'utracode.notify';
 const pendingKey = 'utracode.pendingMessages';
 const readOnlyReminder = '\n\nKhông dùng các công cụ tương đương với: Write, Edit.';
 // Prompt ghép lúc launch cho một agent bundled: câu nhắc `tools` + (codex) câu nhắc `disallowedTools`.
+// Agent có references đi kèm thì prompt liệt kê tên tệp (không nhúng nội dung), nằm trước phần giới hạn công cụ.
+const withRefs = (profile, prompt) => withReferenceList(prompt, profile.id, Object.keys(agentReferences[profile.id] ?? {}).sort());
 const launched = (profile, provider, base = profile.systemPrompt) =>
   withToolRestrictions(base, { ...profile, provider, agentId: profile.id });
 
 const codexSelection = { provider: 'codex', model: 'gpt-6.2-sol', effort: 'low' };
 const claudeSelection = { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'high' };
 const workflowSelection = JSON.stringify(codexSelection);
+// Kết quả review-verify khi chỉ chạy trục chất lượng (args.scope tự cấp, không spec, adversarial không đánh giá được gate):
+// findings/refuted giữ nghĩa cũ, các trục còn lại báo riêng.
+const qualityOnlyResult = (findings, adjudication, extra = {}) => ({
+  findings, refuted: 0,
+  spec: { status: 'no spec', reason: 'Không có args.spec và commit không nhắc issue/plan.', findings: [], refuted: 0 },
+  adversarial: { status: 'skipped', reason: 'Không có thống kê diff (args.scope tự cấp): truyền args.adversarial=true để chạy.', findings: [], refuted: 0 },
+  adjudication, deferred: [], ...extra,
+});
+const acceptF1 = (reason) => [{ id: 'F1', axis: 'quality', decision: 'Accept', reason }];
 const workerModels = {
   codex: [
     { id: 'gpt-6.2-sol', thinkingOptionIds: ['low', 'medium', 'high'] },
@@ -1035,7 +1047,7 @@ test('bundled review-verify uses separate selections for review and verification
   });
 
   assert.deepEqual(result, {
-    value: { findings: [{ ...finding, verdict: 'confirmed', verification: 'Test' }], refuted: 0 },
+    value: qualityOnlyResult([{ ...finding, verdict: 'confirmed', verification: 'Test' }], acceptF1('Verifier xác nhận.')),
     created: 2, spent: 0,
   });
   const [reviewer, verifier] = fake.children.map(({ request }) => request);
@@ -1056,7 +1068,8 @@ test('bundled review-verify uses separate selections for review and verification
 
 const scopeOk = {
   ok: true, base: 'main', mergeBase: 'a'.repeat(40), head: 'b'.repeat(40),
-  commits: ['abc1234 feat: thêm tool', 'def5678 fix: sửa lỗi'], files: ['server/a.ts', 'test/a.test.mjs'], reason: '',
+  commits: ['abc1234 feat: thêm tool', 'def5678 fix: sửa lỗi'], files: ['server/a.ts', 'test/a.test.mjs'],
+  lines: 12, sensitive: false, sensitiveReason: '', specRefs: [], reason: '',
 };
 const reviewFinding = { id: 'F1', severity: 'High', location: 'server/a.ts', issue: 'Issue', evidence: 'Diff' };
 function reviewVerifyFake(check) {
@@ -1123,6 +1136,113 @@ test('args.scope overrides the commit check', async () => {
   assert.ok(fake.children[0].request.prompt.includes('Chỉ tệp x.js'));
 });
 
+// Ba trục review (chất lượng, Spec, adversarial): fake trả theo tiêu đề bước, trễ ngắn để các bước chồng lên nhau.
+const qualityFinding = { id: 'F1', severity: 'Medium', location: 'server/a.ts:5', issue: 'Smell', evidence: 'Duplicated Code' };
+const lowFinding = { id: 'F2', severity: 'Low', location: 'server/a.ts:9', issue: 'Tên mơ hồ', evidence: 'Mysterious Name' };
+const specFinding = { id: '1', kind: 'MISSING', severity: 'High', location: 'không có trong diff', specQuote: 'R1: phải trả 400 khi rỗng', issue: 'Thiếu validate', evidence: 'Không có nhánh 400' };
+const adversarialFinding = { id: '1', severity: 'Critical', category: 'Security', location: 'server/a.ts:7', attack: 'Bỏ qua auth', impact: 'Lộ dữ liệu', fix: 'Thêm kiểm tra' };
+function axesFake({ check = scopeOk, quality = [qualityFinding], spec = { specFound: true, specSource: 'args.spec', findings: [specFinding] },
+  adversarial = [adversarialFinding], verdicts = { F1: 'confirmed', 'S-1': 'confirmed', 'A-1': 'confirmed' } } = {}) {
+  return fakePaseo({
+    async waitForFinish({ title }) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      const response = title === 'Kiểm tra phạm vi' ? check
+        : title === 'Review diff' ? { findings: quality }
+        : title === 'Review spec' ? spec
+        : title === 'Review adversarial' ? { findings: adversarial }
+        : { verdicts: Object.entries(verdicts).map(([id, verdict]) => ({ id, verdict, evidence: `E-${id}` })) };
+      return { status: 'idle', lastMessage: JSON.stringify(response) };
+    },
+  });
+}
+const titles = (fake) => fake.children.map(({ request }) => request.title);
+
+test('review-verify runs Spec, quality and adversarial in parallel and reports each axis separately', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  const fake = axesFake({ quality: [qualityFinding, lowFinding], verdicts: { F1: 'confirmed', 'S-1': 'confirmed', 'A-1': 'uncertain' } });
+  const result = await run(fake, '', { workflow, args: { scope: 'Phạm vi cố định', spec: 'R1: phải trả 400 khi rỗng', adversarial: true } });
+  assert.deepEqual(titles(fake).sort(), ['Kiểm chứng batch', 'Review adversarial', 'Review diff', 'Review spec']);
+  assert.equal(fake.maxActive(), 3, 'ba trục chạy chồng nhau');
+  const { value } = result;
+  // Trục chất lượng giữ nguyên nghĩa findings/refuted cũ, không lẫn finding của trục khác.
+  assert.deepEqual(value.findings.map(({ id }) => id), ['F1']);
+  assert.deepEqual(value.spec.findings, [{ ...specFinding, id: 'S-1', verdict: 'confirmed', verification: 'E-S-1' }]);
+  assert.deepEqual(value.adversarial.findings.map(({ id, verdict }) => [id, verdict]), [['A-1', 'uncertain']]);
+  assert.equal(value.spec.status, 'reviewed');
+  // Adjudicate: confirmed → Accept; Critical chưa kiểm chứng → Accept; Low → Defer và nằm ngoài batch verify.
+  assert.deepEqual(value.adjudication.map(({ id, decision }) => [id, decision]).sort(),
+    [['A-1', 'Accept'], ['F1', 'Accept'], ['F2', 'Defer'], ['S-1', 'Accept']]);
+  assert.deepEqual(value.deferred.map(({ id, axis }) => [id, axis]), [['F2', 'quality']]);
+  // Một batch verify cho mọi finding từ Medium trở lên của cả ba trục, bởi provider khác reviewer.
+  const verifiers = fake.children.filter(({ request }) => request.title === 'Kiểm chứng batch').map(({ request }) => request);
+  assert.equal(verifiers.length, 1);
+  assert.match(verifiers[0].config.provider, /^codex\//);
+  for (const id of ['F1', 'S-1', 'A-1']) assert.ok(verifiers[0].prompt.includes(`"id":"${id}"`), id);
+  assert.ok(verifiers[0].prompt.includes('Spec: \\"R1: phải trả 400 khi rỗng\\"'));
+  assert.ok(!verifiers[0].prompt.includes('"id":"F2"'), 'Low không qua verifier');
+  assert.match(fake.children.find(({ request }) => request.title === 'Review spec').request.prompt, /R1: phải trả 400 khi rỗng/);
+});
+
+test('review-verify skips the Spec axis with "no spec" and does not call a spec agent', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  for (const [name, check, args, spec] of [
+    ['no spec anywhere', scopeOk, {}, undefined],
+    ['spec found in commits', { ...scopeOk, specRefs: ['#12', 'plans/x/phase-04.md'] }, {}, { specFound: true, specSource: '#12', findings: [specFinding] }],
+    ['commit refs unreadable', { ...scopeOk, specRefs: ['#99'] }, {}, { specFound: false, specSource: '#99', findings: [] }],
+  ]) {
+    const fake = axesFake({ check, spec, adversarial: [] });
+    const { value } = await run(fake, '', { workflow, args });
+    if (!spec) {
+      assert.ok(!titles(fake).includes('Review spec'), name);
+      assert.deepEqual(value.spec, { status: 'no spec', reason: 'Không có args.spec và commit không nhắc issue/plan.', findings: [], refuted: 0 }, name);
+    } else {
+      assert.ok(titles(fake).includes('Review spec'), name);
+      const prompt = fake.children.find(({ request }) => request.title === 'Review spec').request.prompt;
+      assert.match(prompt, /#12|#99/, name);
+      if (spec.specFound) assert.equal(value.spec.status, 'reviewed', name);
+      else assert.deepEqual([value.spec.status, value.spec.findings], ['no spec', []], name);
+    }
+  }
+  const fake = axesFake();
+  for (const spec of [5, {}]) assert.match((await run(fake, '', { workflow, args: { spec } })).error, /args\.spec/);
+  assert.equal(fake.children.length, 0);
+});
+
+test('review-verify scope gate skips adversarial for a small diff and keeps it for auth, deps, schema or size', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  const small = { ...scopeOk, files: ['server/a.ts', 'test/a.test.mjs'], lines: 30 };
+  for (const [name, check, args, runs] of [
+    ['≤2 tệp, ≤30 dòng, không nhạy cảm', small, {}, false],
+    ['3 tệp', { ...small, files: ['a.ts', 'b.ts', 'c.ts'] }, {}, true],
+    ['31 dòng', { ...small, lines: 31 }, {}, true],
+    ['đường dẫn auth', { ...small, files: ['server/auth/login.ts'] }, {}, true],
+    ['package.json', { ...small, files: ['package.json'] }, {}, true],
+    ['lockfile', { ...small, files: ['pnpm-lock.yaml'] }, {}, true],
+    ['migration/schema', { ...small, files: ['db/migrations/001.sql'] }, {}, true],
+    ['agent báo nhạy cảm (env, route)', { ...small, sensitive: true, sensitiveReason: 'thêm route API' }, {}, true],
+    ['args.adversarial=false ép bỏ', { ...small, files: ['server/auth/login.ts'] }, { adversarial: false }, false],
+    ['args.adversarial=true ép chạy', small, { adversarial: true }, true],
+  ]) {
+    const fake = axesFake({ check });
+    const { value } = await run(fake, '', { workflow, args });
+    assert.equal(titles(fake).includes('Review adversarial'), runs, name);
+    assert.equal(value.adversarial.status, runs ? 'reviewed' : 'skipped', name);
+    if (!runs && !Object.keys(args).length) assert.match(value.adversarial.reason, /below threshold/, name);
+  }
+  const fake = axesFake();
+  assert.match((await run(fake, '', { workflow, args: { adversarial: 'yes' } })).error, /args\.adversarial/);
+});
+
+test('review-verify drops refuted findings per axis and defers an unverified Medium', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:review-verify' });
+  const fake = axesFake({ verdicts: { F1: 'uncertain', 'S-1': 'refuted' }, adversarial: [] });
+  const { value } = await run(fake, '', { workflow, args: { scope: 'x', spec: 'R1' } });
+  assert.deepEqual(value.findings.map(({ id, verdict }) => [id, verdict]), [['F1', 'uncertain']]);
+  assert.deepEqual([value.spec.findings, value.spec.refuted], [[], 1]);
+  assert.deepEqual(value.adjudication.map(({ id, decision }) => [id, decision]),
+    [['F1', 'Defer'], ['S-1', 'Reject']]);
+});
+
 test('create_worker uses specialist defaults and accepts partial overrides', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'utracode-dedicated-agent-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -1161,7 +1281,7 @@ test('create_worker uses specialist defaults and accepts partial overrides', asy
       thinkingOptionId: effort,
       modeId: mode,
       options,
-      systemPrompt: launched(agentProfiles[role], provider, workerSystemPrompt(agentProfiles[role])),
+      systemPrompt: launched(agentProfiles[role], provider, withRefs(agentProfiles[role], workerSystemPrompt(agentProfiles[role]))),
     });
     if (role === 'code-reviewer') assert.match(prompt, /Verify findings/);
   }
@@ -1518,7 +1638,7 @@ test('bundled review-verify avoids the reviewer provider: switches providers, el
       name: 'same profile default provider: verifier switches to the other provider default model',
       resolveAgent: codexReviewer,
       launches: ['codex/gpt-6.2-sol', 'claude/claude-sonnet-5-5'],
-      value: { findings: [confirmed], refuted: 0 },
+      value: qualityOnlyResult([confirmed], acceptF1('Verifier xác nhận.')),
     },
     {
       name: 'reviewer falls back to the verifier default provider and the other provider is unavailable: same-provider verification is flagged',
@@ -1531,7 +1651,7 @@ test('bundled review-verify avoids the reviewer provider: switches providers, el
       models: { ...workerModels, claude: [workerModels.claude[1]] },
       launches: ['claude/claude-opus-5-5', 'codex/gpt-6.2-sol', 'claude/claude-opus-5-5'],
       limitReviewer: true,
-      value: { findings: [confirmed], refuted: 0 },
+      value: qualityOnlyResult([confirmed], acceptF1('Verifier xác nhận.')),
     },
     {
       name: 'verifier default provider has no model and the fallback would reuse the reviewer provider: same-provider verification is flagged',
@@ -1543,7 +1663,7 @@ test('bundled review-verify avoids the reviewer provider: switches providers, el
       name: 'an explicit verifier provider equal to the effective reviewer provider stays an error (no spawn)',
       args: { verifier: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' } },
       launches: ['claude/claude-opus-5-5'],
-      value: { findings: [uncertain], refuted: 0 },
+      value: qualityOnlyResult([uncertain], acceptF1('High chưa kiểm chứng được: nghiêng về phía sửa.')),
       error: true,
     },
   ]) {
@@ -1561,7 +1681,7 @@ test('bundled review-verify avoids the reviewer provider: switches providers, el
       const result = await run(fake, '', { workflow, args: { scope: 'Phạm vi cố định', ...args }, resolveAgent });
 
       assert.deepEqual(fake.children.map(({ request }) => request.config.provider), launches);
-      const expected = value ?? { findings: [confirmed], refuted: 0 };
+      const expected = value ?? qualityOnlyResult([confirmed], acceptF1('Verifier xác nhận.'));
       if (same) {
         assert.equal(result.value.verification, `Kiểm chứng cùng provider (${same}): provider khác không khả dụng.`);
         assert.deepEqual({ ...result.value, verification: undefined }, { ...expected, verification: undefined });

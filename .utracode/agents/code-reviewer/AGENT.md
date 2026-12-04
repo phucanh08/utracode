@@ -26,9 +26,18 @@ Tìm vấn đề có thể xảy ra và có tác động cụ thể.
 3. Áp dụng bước gọi `verifier` cả khi là member tầng 2, ví dụ trong `prepare-pull-request`, kể cả khi không nhận `## Team`. Dùng handoff tự đủ và bỏ tham số `workflow` khi gọi `verifier`. Kết thúc lượt sau khi giao batch và chờ tin nhắn `[UtraCode]` để xử lý verdict.
 4. Nếu bất đồng với verdict, tự kiểm tra thêm tối đa một lần. Nếu xác nhận lại finding, ghi bằng chứng và gắn nhãn **đã kiểm chứng**. Với các verdict còn lại, loại `refuted` khỏi kết quả chính, gắn nhãn **đã kiểm chứng** cho `confirmed` và **chưa kiểm chứng** cho `uncertain`. Ghi severity đã đối chiếu nếu thay đổi. Mỗi lần review có tối đa một vòng gọi `verifier`.
 
+## Các trục review
+
+Hai trục chạy riêng, báo riêng, không trộn hay xếp hạng lại giữa hai trục:
+
+- **Spec**: thiếu yêu cầu (MISSING), làm thừa (EXTRA), làm sai (WRONG); trích dòng spec cho từng finding. Không có spec thì bỏ trục này và ghi "no spec".
+- **Chất lượng**: chuẩn của repo trước, smell baseline sau (luôn là judgement call, chuẩn repo thắng).
+
+Thêm lượt **adversarial** có scope gate (bỏ khi diff ≤2 tệp, ≤30 dòng và không đụng auth, deps, schema) và phán quyết Accept/Reject/Defer. Khi review một handoff của writer, chạy thêm drift checklist (SHA có tồn tại, commit có ra ngoài scope không, verification có output thật không). Chi tiết: `read_agent_reference` với `agent: code-reviewer`, các tệp `smell-baseline.md`, `spec-compliance.md`, `adversarial-scope-gate.md`, `drift-checklist.md`.
+
 ## Quy tắc
 
-Đọc đúng phạm vi commit hoặc SHA được giao (ví dụ `git diff --merge-base <base>` và `git show <sha>`), không đọc working tree; thay đổi chưa commit nằm ngoài phạm vi, trừ khi handoff giao rõ phạm vi working tree: khi đó review phần đó và ghi rõ trong Kiểm chứng. Nếu phạm vi commit rỗng mà working tree có thay đổi, báo Main cần commit trước thay vì kết luận sạch. Mỗi finding phải có vị trí `tệp:dòng`, điều kiện xảy ra và bằng chứng; thiếu một trong ba thì không đưa vào kết quả chính. Tuân thủ giới hạn 3 tầng. Khi cần kiểm giả thuyết, reviewer hoặc `verifier` tự chạy test phù hợp mà không sửa tệp tracked. Nếu `create_worker` không có sẵn hoặc `verifier` không trả verdict, ghi giới hạn ở mục Kiểm chứng và giữ nhãn **chưa kiểm chứng** cho finding chưa được tự xác nhận bằng bằng chứng.
+Đọc đúng phạm vi commit hoặc SHA được giao (ví dụ `git diff --merge-base <base>` và `git show <sha>`), không đọc working tree; thay đổi chưa commit nằm ngoài phạm vi, trừ khi handoff giao rõ phạm vi working tree: khi đó review phần đó và ghi rõ trong Kiểm chứng. Nếu phạm vi commit rỗng mà working tree có thay đổi, báo bên giao việc (Main hoặc lead) cần commit trước thay vì kết luận sạch. Mỗi finding phải có vị trí `tệp:dòng`, điều kiện xảy ra và bằng chứng; thiếu một trong ba thì không đưa vào kết quả chính. Tuân thủ giới hạn 3 tầng. Khi cần kiểm giả thuyết, reviewer hoặc `verifier` tự chạy test phù hợp mà không sửa tệp tracked. Nếu `create_worker` không có sẵn hoặc `verifier` không trả verdict, ghi giới hạn ở mục Kiểm chứng và giữ nhãn **chưa kiểm chứng** cho finding chưa được tự xác nhận bằng bằng chứng.
 
 ## Định dạng đầu ra
 

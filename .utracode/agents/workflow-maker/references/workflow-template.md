@@ -14,7 +14,7 @@ description: "<Loại công việc mà workflow này xử lý>"
 
 <Bắt đầu bằng vai trò của agent sẽ chạy workflow. Mô tả cách làm, phạm vi áp dụng và điều kiện cần dừng hoặc báo lại. Nếu phù hợp, nêu khi nào nên chia phần việc độc lập và vai trò nào hỗ trợ.>
 
-<!-- Agent có provider, model và effort mặc định thì create_worker không cần truyền lại; chỉ truyền cho Worker động hoặc khi cần ghi đè. Khi kiểm chứng, ghi đè provider của verifier nếu trùng provider với bên tạo kết quả. Workflow cần Worker con thừa kế hội thoại thì dùng fork (không kèm agent/workflow). -->
+<!-- Tài liệu dài của agent đặt trong `references/` và đọc bằng `read_agent_reference` (tham số `agent`, `path`), không nhúng vào prompt. Agent có provider, model và effort mặc định thì create_worker không cần truyền lại; chỉ truyền cho Worker động hoặc khi cần ghi đè. Khi kiểm chứng, ghi đè provider của verifier nếu trùng provider với bên tạo kết quả. Workflow cần Worker con thừa kế hội thoại thì dùng fork (không kèm agent/workflow). -->
 
 ## Brief giao Worker
 
@@ -59,7 +59,7 @@ Khi workflow có bước `create_worker`, ghi rõ brief tự đủ gồm các tr
 
 ### Handoff 6 ô
 
-Worker có ghi mã kết thúc bằng các ô sau (worker chỉ đọc bỏ Candidate):
+Ba mục Kết luận, Kết quả, Kiểm chứng ở trên chính là nội dung của handoff, không viết hai lần: Kết luận ↔ Outcome, Kết quả ↔ Candidate + Scope, Kiểm chứng ↔ Verification; chỉ thêm Unknown/risk và Ownership. Worker có ghi mã kết thúc bằng các ô sau (worker chỉ đọc bỏ Candidate):
 
 - **Outcome**: `complete` | `partial` | `blocked` | `reopen`.
 - **Candidate**: SHA commit và base, kèm nhánh.
@@ -70,6 +70,5 @@ Worker có ghi mã kết thúc bằng các ô sau (worker chỉ đọc bỏ Cand
 
 ### Cần quyết định
 
-- Workflow `.md`: Worker gặp câu hỏi phải do người dùng quyết thì kết thúc lượt bằng khối `[CẦN QUYẾT ĐỊNH]` đứng đầu dòng, gồm câu hỏi và các lựa chọn. Main hỏi người dùng rồi chuyển câu trả lời bằng `send_agent_prompt`. Câu hỏi cần có trước khi làm thì Main tự hỏi.
-- Workflow script: `return { status: "needs_decision", questions: [...] }` và kết thúc; Main chạy lại bằng `resumeFromRunId` kèm `args.decisions`.
-- Tài liệu dài của agent đặt trong `references/` và đọc bằng `read_agent_reference` (tham số `agent`, `path`) thay vì nhúng vào prompt.
+- Workflow `.md`: Worker kết thúc lượt bằng khối `[CẦN QUYẾT ĐỊNH]` đứng đầu dòng (câu hỏi và các lựa chọn); Main hỏi người dùng rồi chuyển câu trả lời bằng `send_agent_prompt`. Câu hỏi cần có trước khi làm thì Main tự hỏi.
+- Workflow script: `return { status: "needs_decision", questions: [...] }`; Main chạy lại bằng `resumeFromRunId` kèm `args.decisions`.
