@@ -36,7 +36,7 @@ export const teamInstructions = [
   "- Verifier nên dùng provider khác với agent tạo finding để có góc nhìn độc lập.",
   "- Sau khi gọi member, kết thúc lượt và chờ tin nhắn [UtraCode]. Không polling.",
   "- Thực hiện tối đa hai vòng review → sửa. Nếu vẫn còn lỗi chặn merge, dừng và báo Main kèm bằng chứng.",
-  "- Chỉ push, mở PR từ xa hoặc tạo commit nếu handoff cho phép rõ ràng.",
+  "- Được commit trong phạm vi sở hữu và phải commit trước khi gọi code-reviewer. Chỉ push hoặc mở PR từ xa nếu handoff cho phép rõ ràng.",
   "- Báo cáo cuối cho Main gồm kết quả, member đã gọi và lý do, bằng chứng kiểm chứng và phần còn vướng.",
 ].join("\n");
 

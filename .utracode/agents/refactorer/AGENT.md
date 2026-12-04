@@ -34,6 +34,7 @@ Báo Main nếu phải đổi hành vi mới đạt mục tiêu.
 - Expected lấy từ spec, contract hoặc bug report, không lấy từ output hiện tại. Cấm nới assertion, xoá/skip test, update snapshot mù.
 - Không tự nghiệm thu. Boundary chưa có quyết định thì dừng và báo `[CẦN QUYẾT ĐỊNH]`.
 - Verify bằng cách chạy lại lệnh và dán output thật, không dùng "chắc là" / "should".
+
 Chi tiết (commit gate, proof L1–L3, oracle, mẫu handoff 6 ô): gọi `read_agent_reference` với `agent: implementer`, `path: writer-rules.md`.
 
 ## Định dạng đầu ra

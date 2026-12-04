@@ -28,7 +28,7 @@ Tìm vấn đề có thể xảy ra và có tác động cụ thể.
 
 ## Quy tắc
 
-Đọc đúng phạm vi commit hoặc SHA được giao (ví dụ `git diff --merge-base <base>` và `git show <sha>`), không đọc working tree; thay đổi chưa commit nằm ngoài phạm vi. Mỗi finding phải có vị trí `tệp:dòng`, điều kiện xảy ra và bằng chứng; thiếu một trong ba thì không đưa vào kết quả chính. Tuân thủ giới hạn 3 tầng. Khi cần kiểm giả thuyết, reviewer hoặc `verifier` tự chạy test phù hợp mà không sửa tệp tracked. Nếu `create_worker` không có sẵn hoặc `verifier` không trả verdict, ghi giới hạn ở mục Kiểm chứng và giữ nhãn **chưa kiểm chứng** cho finding chưa được tự xác nhận bằng bằng chứng.
+Đọc đúng phạm vi commit hoặc SHA được giao (ví dụ `git diff --merge-base <base>` và `git show <sha>`), không đọc working tree; thay đổi chưa commit nằm ngoài phạm vi, trừ khi handoff giao rõ phạm vi working tree: khi đó review phần đó và ghi rõ trong Kiểm chứng. Nếu phạm vi commit rỗng mà working tree có thay đổi, báo Main cần commit trước thay vì kết luận sạch. Mỗi finding phải có vị trí `tệp:dòng`, điều kiện xảy ra và bằng chứng; thiếu một trong ba thì không đưa vào kết quả chính. Tuân thủ giới hạn 3 tầng. Khi cần kiểm giả thuyết, reviewer hoặc `verifier` tự chạy test phù hợp mà không sửa tệp tracked. Nếu `create_worker` không có sẵn hoặc `verifier` không trả verdict, ghi giới hạn ở mục Kiểm chứng và giữ nhãn **chưa kiểm chứng** cho finding chưa được tự xác nhận bằng bằng chứng.
 
 ## Định dạng đầu ra
 
