@@ -2275,6 +2275,25 @@ test('Main instructions carry the brief fields, push authority and acceptance ch
     'chỉ cho push', 'git cat-file -e', 'git show --stat', 'hai writer', 'tự hỏi người dùng', 'clarify-task', 'brainstorm cũng vậy']) {
     assert.ok(text.includes(needle), needle);
   }
+  // N1: việc nhỏ, báo cáo 5 mục, chất vấn đề bài nêu sẵn giải pháp.
+  assert.doesNotMatch(text, /kể cả khi yêu cầu rất ngắn/);
+  for (const needle of ['Việc nhỏ', 'phản hồi liên tục', 'writer', '5 mục', 'brief đã giao', 'ràng buộc từ người dùng', 'mặc định Main tự chọn', 'Defer', 'Unknown', 'nêu sẵn cách làm']) {
+    assert.ok(text.includes(needle), needle);
+  }
+});
+
+test('Worker prompt records labelled defaults and may challenge the Premise; clarify-task and template carry N1 fields', async (t) => {
+  const { decisionInstructions } = await import('../shared/profiles.ts');
+  assert.match(decisionInstructions, /mặc định Worker tự chọn ghi kèm nhãn/);
+  assert.match(decisionInstructions, /chất vấn lựa chọn đang dùng/);
+  assert.match(decisionInstructions, /Ràng buộc có nguồn thì không chất vấn/);
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const clarify = await execute(hooks, fake, main, 'read_workflow', { id: 'clarify-task' });
+  for (const needle of ['Open assumptions', 'Questionable choices', '6 ô']) assert.ok(clarify.text.includes(needle), needle);
+  const template = await execute(hooks, fake, main, 'read_agent_reference', { agent: 'workflow-maker', path: 'workflow-template.md' });
+  for (const needle of ['discovery', 'verification']) assert.ok(template.text.includes(needle), needle);
 });
 
 const fixSha = 'c'.repeat(40);

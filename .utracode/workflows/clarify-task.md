@@ -49,7 +49,11 @@ Context     <tệp/doc/log/lệnh phải đọc trước>
 Validation  during: <lệnh rẻ>   final: <lệnh đầy đủ>
 Done when   <điều kiện kiểm được>
 Pause if    <điều kiện dừng và hỏi>
+Open assumptions     <giả định chưa có nguồn, hoặc none>
+Questionable choices <lựa chọn đang dùng đáng chất vấn, hoặc none>
 ```
+
+Hai dòng cuối không phải ô cổng (vẫn 6 ô).
 
 Đưa contract cho người dùng xác nhận rồi mới giao việc. Nhiều item thì chuyển cho `plan-changes`; một item thì đổ thẳng vào brief giao Worker.
 

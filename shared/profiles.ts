@@ -46,7 +46,9 @@ export const decisionInstructions = `Khi buộc phải có quyết định của
 [CẦN QUYẾT ĐỊNH]
 1. <câu hỏi> — lựa chọn: A) ... B) ... (khuyến nghị: A, vì ...)
 
-Chỉ dùng khi cần thiết; điều tự chọn được thì ghi trong báo cáo thay vì hỏi.`;
+Chỉ dùng khi cần thiết; điều tự chọn được thì ghi trong báo cáo thay vì hỏi, mỗi mặc định Worker tự chọn ghi kèm nhãn.
+
+Premise trong brief tách ràng buộc có nguồn khỏi lựa chọn đang dùng. Bạn được chất vấn lựa chọn đang dùng bằng bằng chứng; nếu đổi làm thay đổi phạm vi hoặc hành vi thì dùng [CẦN QUYẾT ĐỊNH]. Ràng buộc có nguồn thì không chất vấn.`;
 
 export function workerSystemPrompt(profile: { id: string; systemPrompt: string }) {
   return profile.id === worker.id

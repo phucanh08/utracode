@@ -21,7 +21,7 @@ description: "<Loại công việc mà workflow này xử lý>"
 Khi workflow có bước `create_worker`, ghi rõ brief tự đủ gồm các trường sau (bỏ trường không áp dụng, không bỏ Authority và Verification):
 
 - **Objective**: kết quả cần đạt, không nêu lời giải.
-- **Premise**: tách *ràng buộc bắt buộc* (kèm nguồn: người dùng, dòng CLAUDE.md) khỏi *lựa chọn đang dùng* (Worker được chất vấn). Không có nguồn thì xếp vào lựa chọn đang dùng.
+- **Premise**: tách *ràng buộc bắt buộc* (kèm nguồn: người dùng, dòng CLAUDE.md) khỏi *lựa chọn đang dùng* (Worker được chất vấn). Không có nguồn thì xếp vào lựa chọn đang dùng. Hai chế độ: *discovery* (lựa chọn đang dùng còn mở, Worker nêu phương án thay thế) và *verification* (Premise đã đóng, Worker chỉ kiểm chứng).
 - **Owned scope**: đường dẫn hoặc glob Worker được sửa.
 - **Excluded**: đường dẫn hoặc việc không được đụng.
 - **Authority**: được làm gì. Commit được phép; push, deploy và hành động ra ngoài mặc định cấm, chỉ làm khi Main cấp rõ.
