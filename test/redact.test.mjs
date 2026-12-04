@@ -98,3 +98,18 @@ test('redact: thời gian tuyến tính trên chuỗi dài không có khoảng t
   // Token thật ở cuối chuỗi dài vẫn bị che.
   assert.ok(redactSecrets('x'.repeat(50_000) + ' API_TOKEN=abcdef123').endsWith('API_TOKEN=[REDACTED:secret-field]'));
 });
+
+test('redact: chuỗi lặp từ khoá chạy tuyến tính, nháy shell kết thúc bằng gạch chéo, secret lồng trong giá trị khác', () => {
+  for (const unit of ['TOKEN', 'SECRET_', 'password-']) {
+    const text = unit.repeat(Math.ceil(80_000 / unit.length));
+    const started = performance.now();
+    redactSecrets(text);
+    assert.ok(performance.now() - started < 500, `chậm trên ${unit}`);
+  }
+  const shell = redactSecrets("API_TOKEN='p@ss\\' # comment\nexport PASSWORD='hunter2\\'");
+  assert.ok(!shell.includes('p@ss') && !shell.includes('hunter2'), shell);
+  assert.ok(shell.includes('# comment'));
+  const nested = redactSecrets('{"cmd": "export PASSWORD=hunter2 && run", "ok": true}');
+  assert.ok(!nested.includes('hunter2'), nested);
+  assert.ok(nested.includes('"ok": true'));
+});

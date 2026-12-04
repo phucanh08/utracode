@@ -14,13 +14,33 @@ const rules: Array<[type: string, pattern: RegExp]> = [
 
 // Tên khoá chứa SECRET/TOKEN/PASSWORD/API_KEY/PRIVATE_KEY (vd NPM_TOKEN, AWS_SECRET_ACCESS_KEY, "db_password").
 // Không khớp số nhiều "max_tokens" hay "token count" (không có dấu = hoặc :).
-// Bắt đầu ở đầu token (lookbehind) để quét tuyến tính, không quét lại hậu tố của chuỗi dài không có khoảng trắng.
-// Giá trị trong nháy chấp nhận dấu nháy đã escape (\" hoặc \').
-const keyValue = /(?<![\w.-])(["']?)([\w.-]*(?:SECRET|TOKEN|PASSWORD|API_?KEY|PRIVATE_?KEY)(?!S\b)[\w.-]*)\1(\s*[=:]\s*)("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\s"',;}]+)/gi;
+// Quét tuyến tính: regex chỉ tách "khoá + dấu = hoặc :" ở đầu token (lookbehind) và không chứa từ khoá,
+// nên chuỗi dài lặp từ khoá không gây quay lui bậc hai. Việc kiểm từ khoá làm trên khoá đã tách.
+const keyStart = /(?<![\w.-])(["']?)([\w.-]+)\1(\s*[=:]\s*)/g;
+const secretKey = /(?:SECRET|TOKEN|PASSWORD|API_?KEY|PRIVATE_?KEY)(?!S\b)/i;
+// Giá trị trong nháy: thử theo kiểu có escape (\" hoặc \'), rồi theo kiểu shell không escape ('...\').
+const valueAt = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|"[^"\n]*"|'[^'\n]*'|[^\s"',;}]+/y;
+
+function redactKeyValues(text: string): string {
+  let out = "";
+  let cursor = 0;
+  for (const match of text.matchAll(keyStart)) {
+    const start = match.index;
+    // Khoá nằm trong giá trị vừa che thì bỏ qua; khoá không phải secret không "ăn" giá trị của nó
+    // nên secret lồng bên trong (vd {"cmd": "export PASSWORD=x"}) vẫn được quét.
+    if (start < cursor || !secretKey.test(match[2])) continue;
+    const valueStart = start + match[0].length;
+    valueAt.lastIndex = valueStart;
+    const value = valueAt.exec(text);
+    if (!value) continue;
+    out += `${text.slice(cursor, valueStart)}[REDACTED:secret-field]`;
+    cursor = valueStart + value[0].length;
+  }
+  return out + text.slice(cursor);
+}
 
 export function redactSecrets(text: string): string {
   let out = text;
   for (const [type, pattern] of rules) out = out.replace(pattern, `[REDACTED:${type}]`);
-  return out.replace(keyValue, (_all, quote: string, key: string, sep: string) =>
-    `${quote}${key}${quote}${sep}[REDACTED:secret-field]`);
+  return redactKeyValues(out);
 }

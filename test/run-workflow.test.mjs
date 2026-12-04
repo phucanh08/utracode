@@ -3860,7 +3860,7 @@ test('runner keeps JSON semantics, survives hostile errors, records null thunk r
   `)).value;
   assert.equal(nulls.status, 'partial');
   assert.deepEqual(nulls.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, '')),
-    ['parallel (1 kết quả null không do agent() lỗi)', 'pipeline (1 kết quả null không do agent() lỗi)']);
+    ['parallel[0]', 'pipeline[0]']);
 
   const phased = (await run(fakePaseo({ waitForFinish: () => ({ status: 'idle', lastMessage: null }) }), `
     phase("A");
@@ -3876,4 +3876,34 @@ test('runner keeps JSON semantics, survives hostile errors, records null thunk r
     return { status: "done", out: await parallel([() => agent("p", { label: "L", ...${workflowSelection} })]) };
   `)).value;
   assert.equal(once.failedSteps.length, 1);
+});
+
+test('runner: overlapping groups keep one record per null, toJSON undefined stays null, group phase is captured at start', async () => {
+  const overlap = (await run(fakePaseo(), `
+    const [a, b] = await Promise.all([
+      parallel([async () => { await null; await null; return null; }]),
+      pipeline([1], async () => { throw new Error("x"); }),
+    ]);
+    const [c, d] = await Promise.all([parallel([() => null]), parallel([() => null])]);
+    return { status: "done", a, b, c, d };
+  `)).value;
+  assert.deepEqual(overlap.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, '')).sort(),
+    ['parallel[0]', 'parallel[0]', 'parallel[0]', 'pipeline[0]']);
+
+  const hidden = await run(fakePaseo(), `
+    await parallel([() => null]);
+    const value = { marker: 1 };
+    Object.defineProperty(value, "toJSON", { value: () => undefined });
+    return value;
+  `);
+  assert.equal(hidden.value, null);
+
+  const phased = (await run(fakePaseo(), `
+    phase("A");
+    const pending = parallel([async () => { await null; await null; throw new Error("boom"); }]);
+    phase("B");
+    await pending;
+    return { status: "done" };
+  `)).value;
+  assert.equal(phased.failedSteps[0].step, 'parallel[0] (giai đoạn A)');
 });
