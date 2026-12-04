@@ -31,6 +31,7 @@ export type RunOptions = {
   timeoutMs?: number;
   cache?: Parameters<typeof createAgentPool>[0]["cache"];
   resolveAgent?: Parameters<typeof createAgentPool>[0]["resolveAgent"];
+  listReferences?: Parameters<typeof createAgentPool>[0]["listReferences"];
 };
 
 type Outcome = { value: unknown } | { error: string };

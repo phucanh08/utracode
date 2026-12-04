@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { PaseoAgentHandle, PaseoApi } from "@getpaseo/client";
 import { z } from "zod";
 import type { AgentModelDefaults } from "../../shared/library.ts";
-import { agentProfiles, maxWorkerDepth, modeIds, worker, workerDepthKey } from "../../shared/profiles.ts";
+import { agentProfiles, maxWorkerDepth, modeIds, withReferenceList, worker, workerDepthKey } from "../../shared/profiles.ts";
 import { agentLaunchConfig } from "../agent-launch.ts";
 import { notifyAgent } from "../notify.ts";
 import { createWorkerModelResolver, isModelLimitError, modelSwitchNotice } from "../worker-model.ts";
@@ -42,6 +42,8 @@ type AgentPoolOptions = {
   paseo: PaseoApi;
   // Tra agent theo ID. Mặc định chỉ dùng bản đi kèm plugin.
   resolveAgent?: (id: string) => Promise<AgentRole | undefined>;
+  // Tên tệp references của agent. Có thì bước agent() nhận danh sách tệp như create_worker (nội dung đọc qua read_agent_reference).
+  listReferences?: (id: string) => Promise<readonly string[]>;
   cache?: Map<string, RunStep>;
   workspaceId: string;
   callerId: string;
@@ -158,6 +160,9 @@ export function createAgentPool(options: AgentPoolOptions) {
       });
       if (!launch.config) throw new Error(launch.error);
       const validator = opts.schema && z.fromJSONSchema(opts.schema);
+      const systemPrompt = profile?.id && options.listReferences
+        ? withReferenceList(profile.systemPrompt, profile.id, await options.listReferences(profile.id))
+        : (profile ?? worker).systemPrompt;
       const schemaInstruction = opts.schema
         ? `Chỉ trả JSON đúng schema sau, không dùng Markdown hoặc thêm lời giải thích ngoài JSON.\n${JSON.stringify(opts.schema)}`
         : "";
@@ -171,7 +176,7 @@ export function createAgentPool(options: AgentPoolOptions) {
         }
         const config = agentLaunchConfig({
           ...selection,
-          systemPrompt: (profile ?? worker).systemPrompt,
+          systemPrompt,
           id: profile?.id,
           tools: profile?.tools,
           disallowedTools: profile?.disallowedTools,
