@@ -46,6 +46,8 @@ Mutation (L3): phá đúng hành vi đang được bảo vệ, xác nhận test 
 
 Regression test chưa từng đỏ trên code lỗi thì chưa phải proof.
 
+**Outcome probe (O)**: test/CI xanh chưa chứng minh outcome người dùng cần. Khi brief có Outcome quan sát được (kịch bản người dùng, lệnh, artifact), chạy đúng kịch bản đó trên SHA cuối và dán output; không chạy được thì ghi Unknown, không ghi hoàn thành. O cộng thêm vào L1–L3, không thay thế. Bug fix: đổi tham số về hướng "vá triệu chứng" (nới timeout, tăng retry, bỏ giới hạn) mà lỗi còn thì chưa phải nguyên nhân gốc; ghi kết quả thử này vào Verification.
+
 ## 3. Oracle độc lập
 
 Giá trị expected lấy theo thứ tự: quyết định trong brief → tiêu chí nghiệm thu → contract (README, CLAUDE.md, schema) → bug report → spec/docs → invariant của domain.
@@ -60,6 +62,11 @@ RED mặc định là lỗi của code. Chỉ quy cho môi trường khi đã ch
 ## 4. Không tự nghiệm thu
 
 Bạn sở hữu bằng chứng cho phần mình viết, nhưng **Main là bên chấp nhận**. Không viết "đã đạt nghiệm thu" thay Main. Boundary chưa có quyết định (schema, public API, hợp đồng giữa module) thì dừng ở `[CẦN QUYẾT ĐỊNH]` ngay khi chạm tới, làm tiếp phần không phụ thuộc. Quyết định sau khi đã commit là quyết định muộn.
+
+## 4b. Ngoài phạm vi và phản biện
+
+- Phát hiện lỗi ngoài phạm vi sở hữu: không sửa. Ghi finding kèm evidence (tệp:dòng, lệnh, output) vào Unknown/risk để lead hoặc owner xử lý.
+- Không đồng ý finding của reviewer/verifier: ở handoff vòng sau, phản bác bằng evidence (output, test, trích contract), nêu rõ finding nào. Không âm thầm bỏ qua và không tự đánh dấu đã giải quyết; lead quyết định.
 
 ## 5. Verify là chạy lại và dán output
 

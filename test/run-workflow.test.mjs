@@ -2296,6 +2296,16 @@ test('Worker prompt records labelled defaults and may challenge the Premise; cla
   for (const needle of ['discovery', 'verification']) assert.ok(template.text.includes(needle), needle);
 });
 
+test('X1: writer-rules has Outcome probe and out-of-scope/rebuttal rules; clarify-task Proof is an observable outcome', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const rules = await execute(hooks, fake, main, 'read_agent_reference', { agent: 'implementer', path: 'writer-rules.md' });
+  for (const needle of ['Outcome probe', 'vá triệu chứng', 'ngoài phạm vi sở hữu: không sửa', 'phản bác bằng evidence', 'Không âm thầm bỏ qua']) assert.ok(rules.text.includes(needle), needle);
+  const clarify = await execute(hooks, fake, main, 'read_workflow', { id: 'clarify-task' });
+  for (const needle of ['Outcome quan sát được nào', '"Test pass" một mình không phải Proof', 'CI xanh', '6 ô']) assert.ok(clarify.text.includes(needle), needle);
+});
+
 const fixSha = 'c'.repeat(40);
 const fixLoop = { ok: true, command: 'node repro.mjs', output: 'FAIL: expected 3 got 2', deterministic: true, reproRate: '', methodsTried: ['test'], reason: '' };
 const fixBaseline = {

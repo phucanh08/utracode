@@ -14,7 +14,7 @@ Chưa đủ 6 ô thì chưa có Task Contract, chưa giao writer. Người dùng
 | # | Ô | Phải trả lời được | Đổ vào brief |
 |---|---|---|---|
 | 1 | Outcome | Cuối cùng điều gì phải đúng (một câu, quan sát được)? | Objective |
-| 2 | Proof | Chứng minh bằng lệnh/artifact nào mà người khác chạy lại được? | Verification |
+| 2 | Proof | Outcome quan sát được nào, chứng minh bằng lệnh/artifact nào mà người khác chạy lại được? "Test pass" một mình không phải Proof. | Verification |
 | 3 | Scope | Được đổi gì, cấm đổi gì; ràng buộc nào là yêu cầu thật (kèm lý do), cái nào chỉ là cách làm hiện tại? | Owned scope, Excluded, Premise |
 | 4 | Context | Đọc gì trước khi làm (tệp, doc, log, lệnh)? | Context |
 | 5 | Validation loop | Check rẻ chạy lặp, check đầy đủ chạy cuối? | Verification |
@@ -59,4 +59,4 @@ Hai dòng cuối không phải ô cổng (vẫn 6 ô).
 
 ## Anti-pattern
 
-Hỏi thứ grep ra được; hỏi nhỏ giọt một câu mỗi lượt khi các câu độc lập; coi "test pass" là Proof khi test chưa tồn tại và chưa nói ai viết; Proof là "review thấy ổn"; ghi cách làm hiện tại vào Constraint khi người dùng không đòi giữ.
+Hỏi thứ grep ra được; hỏi nhỏ giọt một câu mỗi lượt khi các câu độc lập; coi "test pass" hoặc CI xanh là Proof thay cho outcome quan sát được (hoặc khi test chưa tồn tại và chưa nói ai viết); Proof là "review thấy ổn"; ghi cách làm hiện tại vào Constraint khi người dùng không đòi giữ.
