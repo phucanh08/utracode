@@ -1,13 +1,13 @@
 ---
-description: "Retrospective hai mode: sprint (metric git, không bịa số) và session (đề xuất cải thiện môi trường của agent, xếp theo mức nghiêm trọng)."
+description: "Retrospective ba mode: sprint (metric git, không bịa số), session (đề xuất cải thiện môi trường của agent) và cơ chế (đo cơ chế review/verify nào thực sự đổi kết quả)."
 agent: doc-writer
 ---
 
 # Retro
 
-**Lead: `doc-writer`.** Lý do: kết quả là một báo cáo ghi vào `plans/reports/` và cả hai mode chỉ cần đọc git, log và tệp hướng dẫn; không cần mô hình mạnh hơn. Retro **chỉ đọc nguồn**: không sửa mã, không sửa tệp hướng dẫn, không commit, không push; tệp duy nhất được ghi là báo cáo. Không bịa số: thiếu dữ liệu thì ghi `N/A` và lý do.
+**Lead: `doc-writer`.** Lý do: kết quả là một báo cáo ghi vào `plans/reports/` và cả ba mode chỉ cần đọc git, log, tệp hướng dẫn và kết quả run; không cần mô hình mạnh hơn. Retro **chỉ đọc nguồn**: không sửa mã, không sửa tệp hướng dẫn, không commit, không push; tệp duy nhất được ghi là báo cáo. Không bịa số: thiếu dữ liệu thì ghi `N/A` và lý do.
 
-Mode lấy từ handoff (`sprint` hoặc `session`); không nêu thì hỏi bằng `[CẦN QUYẾT ĐỊNH]`.
+Mode lấy từ handoff (`sprint`, `session` hoặc `cơ chế`); không nêu thì hỏi bằng `[CẦN QUYẾT ĐỊNH]`.
 
 ## Mode sprint
 
@@ -35,18 +35,32 @@ Mục tiêu: đề xuất cải thiện **môi trường** của agent (tệp h�
 3. **Xếp theo mức nghiêm trọng** (tác động × tần suất lặp lại): High (lỗi lặp lại hoặc tốn nhiều lượt), Medium, Low. Mỗi đề xuất gồm: nhóm, bằng chứng (trích phiên), thay đổi cụ thể ở tệp nào, cách kiểm tra đã hiệu quả (lỗi cũ bị chặn thế nào).
 4. Ghi báo cáo `plans/reports/retro-<yymmdd>-session-<slug>.md`. Trình bày đề xuất cho Main; **không tự áp dụng**. Áp dụng là việc riêng, do người dùng chọn đề xuất.
 
+## Mode cơ chế
+
+Mục tiêu: biết cơ chế review/verify/adversarial nào thực sự đổi kết quả, để bỏ cơ chế thừa. Chỉ đề xuất, **không tự sửa** workflow hay agent.
+
+1. Đầu vào: danh sách `runId` của N run workflow gần nhất (mặc định N = 10) do Main đưa trong handoff, kèm tên workflow nếu có. Không có công cụ liệt kê run nên không tự tìm; thiếu `runId` thì dừng báo, không đoán.
+2. Đọc từng run bằng `read_workflow_result` (theo `nextOffset` đến hết); không mở `result.json` trực tiếp. Run chưa `done` hoặc ngoài workspace thì ghi `N/A` kèm lý do, không bỏ im.
+3. Thống kê từ trường có trong kết quả, **mỗi con số trỏ về `runId`**: Accept/Reject/Defer theo trục (reviewer Spec/Chất lượng, verifier, adversarial) từ `adjudication`; số lần verifier lật kết luận (finding reviewer báo mà verifier `refuted`, hoặc `uncertain` → Defer); token nếu kết quả có, không thì `N/A`. Trục không xuất hiện trong kết quả thì `N/A`, không suy ra.
+4. Đề xuất giữ/bỏ từng cơ chế kèm bằng chứng. Cơ chế gần như không bao giờ đổi kết quả (mọi finding Accept hoặc mọi finding Reject, verifier chưa từng lật) là ứng viên bỏ; cơ chế từng lật kết luận hoặc bắt lỗi thật thì giữ.
+5. **Cảnh báo bắt buộc** trong báo cáo:
+   - Mẫu nhỏ (N < 10 hoặc một trục < 5 finding): chỉ gọi là "dấu hiệu", chưa đủ để bỏ cơ chế.
+   - Tối ưu nhầm metric: Reject cao có thể do reviewer quá ồn chứ không phải verifier tốt; Accept cao có thể do finding dễ; số lần lật thấp có thể do verifier cùng provider. Đừng bỏ cơ chế chỉ vì tỷ lệ; đối chiếu với lỗi lọt qua (nếu biết).
+   - Run lưu tối đa 7 ngày/50 run nên dữ liệu cũ hơn đã mất.
+6. Ghi báo cáo `plans/reports/retro-<yymmdd>-mechanism-<slug>.md`: bảng cơ chế × (Accept, Reject, Defer, lật), cảnh báo mẫu, đề xuất giữ/bỏ, danh sách `runId` đã đọc. Trình bày cho Main; áp dụng là việc riêng do người dùng chọn.
+
 ## Kết luận và bàn giao
 
 Handoff 6 ô; Candidate là SHA nếu brief cho commit báo cáo, nếu không là "không có commit".
 
 ### Kết luận
 
-Mode đã chạy và ba điểm đáng chú ý nhất (sprint: số liệu nổi bật; session: đề xuất High).
+Mode đã chạy và ba điểm đáng chú ý nhất (sprint: số liệu nổi bật; session: đề xuất High; cơ chế: đề xuất giữ/bỏ và độ tin cậy của mẫu).
 
 ### Kết quả
 
-Đường dẫn báo cáo và tóm tắt: bảng metric (sprint) hoặc danh sách đề xuất xếp mức nghiêm trọng (session).
+Đường dẫn báo cáo và tóm tắt: bảng metric (sprint), danh sách đề xuất xếp mức nghiêm trọng (session) hoặc bảng cơ chế (cơ chế).
 
 ### Kiểm chứng
 
-Lệnh git/`gh` đã chạy kèm output (sprint) hoặc đoạn nguồn đã đọc (session); ô `N/A` kèm lý do; xác nhận chỉ có báo cáo bị ghi (`git status`).
+Lệnh git/`gh` đã chạy kèm output (sprint) đoạn nguồn đã đọc (session) hoặc danh sách `runId` đã đọc (cơ chế); ô `N/A` kèm lý do; xác nhận chỉ có báo cáo bị ghi (`git status`).

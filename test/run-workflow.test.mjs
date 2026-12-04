@@ -3647,7 +3647,7 @@ test('P8 workflows load with valid frontmatter, and the new explorer and doc-wri
     'update-documentation': ['init', 'update', 'summarize', 'tối đa 5', 'Không viết code', 'docs.maxLoc', 'link', 'docs-modes.md'],
     brainstorm: ['Cấm triển khai', 'Main tự chạy', 'tối đa 5 câu', '2–3 phương án', 'Tranh luận', '[CẦN QUYẾT ĐỊNH]', 'plan-changes', 'planner'],
     research: ['Chỉ nguồn gốc', 'tối đa khoảng 5', 'trích nguồn', 'plans/reports/', 'không có Write/Edit', 'doc-writer', 'Unresolved questions'],
-    retro: ['sprint', 'session', 'N/A', 'Không bịa số', 'Điều hướng', 'Automated check', 'cơ học', 'phán đoán', 'Steering file', 'Tool economy', 'No-op', 'Quyền truy cập thông tin', 'High'],
+    retro: ['sprint', 'session', 'N/A', 'Không bịa số', 'Điều hướng', 'Automated check', 'cơ học', 'phán đoán', 'Steering file', 'Tool economy', 'No-op', 'Quyền truy cập thông tin', 'High', 'Mode cơ chế', 'read_workflow_result', 'Accept/Reject/Defer', 'verifier lật', 'mẫu nhỏ', 'tối ưu nhầm metric', 'không tự sửa'],
   })) {
     for (const needle of needles) assert.ok(bodies[id].toLowerCase().includes(needle.toLowerCase()), `${id}: ${needle}`);
   }
