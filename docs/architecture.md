@@ -51,6 +51,10 @@ Agent có thể kèm thư mục `references/` (thư mục con tới 3 cấp, t�
 | `pr-writer` | `pr-template.md` |
 | `workflow-maker` | `workflow-template.md` |
 
+## Slash command docs
+
+Composer có hai lệnh `/docs-init [ghi chú]` và `/docs-update [phạm vi hoặc ghi chú]` (`index.client.tsx`, định nghĩa và prompt ở `shared/docs-commands.ts`). Văn bản lệnh không tới agent (Paseo `addSlashCommand`); `onSubmit` (`context: "agent"`) dựng prompt tiếng Việt rồi `paseo.agents.ref(agent.ref).send(prompt)` cho **chính agent hiện tại** (Main), yêu cầu giao Worker chạy `update-documentation` mode `init`/`update`. Phía server không tạo Worker, nên brief, review và báo cáo đi theo quy trình thường. `send()` reject thì Paseo hiện toast lỗi. Args rỗng: `update` khớp docs với thay đổi gần đây so với nhánh đích, `init` quét cả repo. Paseo không chạy lệnh khi composer có đính kèm.
+
 ## Tạo Worker
 
 Gọi `create_worker` với `title` và `task`; có thể thêm `workflow`, `agent`, `fork`, `allowSubWorkers` và `provider`, `model`, `effort`. `allowSubWorkers: false` (mặc định `true`, giữ hành vi cũ) làm harness không cấp công cụ `create_worker` cho Worker con và mọi con cháu (metadata `utracode.noSubWorkers`), và `execute` từ chối nếu vẫn bị gọi; đây là cơ chế chặn thật, không chỉ lời dặn trong brief. Vai trò chọn theo `agent`, rồi trường `agent` của workflow, và cung cấp hướng dẫn, mode, giới hạn công cụ và model mặc định. Mode `auto` ứng với `auto-review` trên Codex và `auto` trên Claude. Tiêu đề Worker động hiển thị model đã chọn.

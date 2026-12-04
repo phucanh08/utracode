@@ -4,6 +4,10 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Repo chưa gắn 
 
 ## [Unreleased]
 
+### Added — `feat/docs-slash-commands` (2026-12-04)
+
+- Slash command `/docs-init` và `/docs-update` trong composer: gửi cho agent hiện tại prompt giao Worker chạy `update-documentation` mode init/update; hàm dựng prompt ở `shared/docs-commands.ts` có test.
+
 ### Added — `docs/agents-md-architecture` (2026-12-04)
 
 - `AGENTS.md` (mục lục docs và luật viết docs), `CLAUDE.md` chỉ trỏ `@AGENTS.md`; `docs/architecture.md`, `docs/workflows.md`, `docs/glossary.md`; `docs/decisions/` với 18 ADR.
