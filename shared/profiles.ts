@@ -1,6 +1,7 @@
 import { agentProfiles, modeIds, worker, workerHandoff, workflowMaker } from "./agent-profiles.generated.ts";
 
 export const workerDepthKey = "utracode.workerDepth";
+export const noSubWorkersKey = "utracode.noSubWorkers";
 export const maxWorkerDepth = 3;
 export const workerToolName = "create_worker";
 export const workerSelection = [
@@ -50,10 +51,18 @@ Chỉ dùng khi cần thiết; điều tự chọn được thì ghi trong báo 
 
 Premise trong brief tách ràng buộc có nguồn khỏi lựa chọn đang dùng. Bạn được chất vấn lựa chọn đang dùng bằng bằng chứng; nếu đổi làm thay đổi phạm vi hoặc hành vi thì dùng [CẦN QUYẾT ĐỊNH]. Ràng buộc có nguồn thì không chất vấn.`;
 
+// Hướng dẫn ủy quyền KHÔNG nằm trong system prompt: chỉ hook agent.open.before thêm đúng một lần,
+// theo tầng thật và theo việc agent có công cụ create_worker hay không (tránh trùng và mâu thuẫn ở tầng cuối).
 export function workerSystemPrompt(profile: { id: string; systemPrompt: string }) {
   return profile.id === worker.id
-    ? [profile.systemPrompt, delegationInstructions, decisionInstructions].join("\n\n")
-    : [profile.systemPrompt, workerHandoff, delegationInstructions, decisionInstructions].join("\n\n");
+    ? [profile.systemPrompt, decisionInstructions].join("\n\n")
+    : [profile.systemPrompt, workerHandoff, decisionInstructions].join("\n\n");
+}
+
+// Lời nhắc theo tầng, khớp với công cụ harness thực sự cấp (có create_worker khi canDelegate).
+export function workerTierInstructions(depth: number, canDelegate: boolean) {
+  if (canDelegate) return `Bạn là Worker tầng ${depth}. ${delegationInstructions}`;
+  return `Bạn là Worker tầng ${depth}. Hãy trực tiếp thực hiện phần việc được giao, không tạo agent con.`;
 }
 
 // Công cụ built-in của Claude Code (gồm tên cũ), theo tài liệu công cụ của Claude Code / Claude Agent SDK.

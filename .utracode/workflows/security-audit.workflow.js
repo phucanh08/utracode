@@ -201,7 +201,7 @@ const outputs = await parallel([
 const [stride, owasp, deps, secrets] = outputs;
 const groupNames = ["stride", "owasp", "dependency", "secret"];
 const failedGroups = groupNames.filter((_, index) => !outputs[index]);
-if (failedGroups.length === groupNames.length) return null;
+if (failedGroups.length === groupNames.length) return { status: "failed", reason: `Mọi nhóm quét lỗi hoặc không trả đúng schema (${failedGroups.join(", ")}): chưa audit xong, không coi là sạch.` };
 if (failedGroups.length) log(`Nhóm quét lỗi hoặc không trả đúng schema: ${failedGroups.join(", ")}; giữ kết quả các nhóm còn lại.`);
 const scannerProviders = [...new Set(outputs.filter(Boolean).map(({ provider }) => provider))];
 const scannerModels = outputs.filter(Boolean).map(({ model }) => model);

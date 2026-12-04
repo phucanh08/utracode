@@ -104,7 +104,7 @@ const outputs = await parallel(chosen.map((lens) => () => agent(
 )));
 const got = chosen.map((lens, index) => ({ lens, result: outputs[index] }));
 const failed = got.filter(({ result }) => !result).map(({ lens }) => lens.id);
-if (failed.length === got.length) return null;
+if (failed.length === got.length) return { status: "failed", reason: `Mọi reviewer lỗi hoặc không trả đúng schema (${failed.join(", ")}): chưa red-team xong, không coi là plan sạch.` };
 if (failed.length) log(`Reviewer lỗi hoặc không trả đúng schema: ${failed.join(", ")}; giữ kết quả các reviewer còn lại.`);
 const reviewerProviders = [...new Set(got.filter(({ result }) => result).map(({ result }) => result.provider))];
 const reviewerModels = got.filter(({ result }) => result).map(({ result }) => result.model);

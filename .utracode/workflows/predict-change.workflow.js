@@ -196,7 +196,7 @@ const final = await agent(
   `resolutions: mỗi conflict một dòng, resolved=true chỉ khi debate hoặc bằng chứng giải quyết được bất đồng.`,
   { ...select, agentType: "planner", label: "Chốt verdict", phase: "Verdict", schema: verdictSchema },
 );
-if (!final) return null;
+if (!final) return { status: "failed", reason: "Bước chốt verdict lỗi hoặc không trả đúng schema: chưa có verdict, không coi là GO." };
 
 const order = { GO: 0, CAUTION: 1, STOP: 2 };
 const resolved = (conflictId) => final.resolutions.some((r) => r.conflictId === conflictId && r.resolved);

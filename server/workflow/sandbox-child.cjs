@@ -41,12 +41,23 @@ function installApi() {
   let warned = false;
   let logCount = 0;
   const pending = new Map();
+  // Bước lỗi (agent() trả null, thunk/stage của parallel/pipeline ném lỗi). Runner ghi vào kết quả run
+  // để script không thể báo thành công khi có bước lỗi mà không để lại dấu vết.
+  const failedSteps = [];
+  let currentPhase = "";
+  const recordFailure = (step, reason) => {
+    failedSteps.push({ step: String(step).slice(0, 120), reason: String(reason).slice(0, 200) });
+  };
+  const stepName = (prompt, opts) => {
+    const o = opts && typeof opts === "object" ? opts : {};
+    return o.label || o.phase || (typeof prompt === "string" ? prompt.replace(/\s+/g, " ").slice(0, 60) : "") || o.agentType || "agent";
+  };
   const note = (op, value, limit) => {
     if (logCount++ < 64) safeSend({ op, text: String(value).slice(0, limit) });
   };
   const log = (msg) => note("log", msg, 500);
-  const phase = (title) => note("phase", title, 120);
-  const agent = async (prompt, opts = {}) => {
+  const phase = (title) => { currentPhase = String(title).slice(0, 120); note("phase", title, 120); };
+  const callAgent = async (prompt, opts = {}) => {
     if (pending.size >= 50) {
       if (!warned) log("Đã đạt giới hạn 50 yêu cầu agent đang chờ.");
       warned = true;
@@ -64,22 +75,48 @@ function installApi() {
       return null;
     }
   };
-  const parallel = (thunks) => Promise.all(thunks.map(async (thunk) => {
-    try {
-      return await thunk();
-    } catch {
-      return null;
+  const agent = async (prompt, opts = {}) => {
+    // Chụp giai đoạn lúc bước bắt đầu: script có thể gọi phase() khác trong lúc chờ.
+    const startPhase = (opts && typeof opts === "object" && opts.phase) || currentPhase;
+    const value = await callAgent(prompt, opts);
+    if (value === null || value === undefined) {
+      recordFailure(stepName(prompt, opts) + (startPhase ? ` (giai đoạn ${startPhase})` : ""), "agent() trả null");
     }
-  }));
-  const pipeline = (items, ...stages) => Promise.all(items.map(async (item, index) => {
+    return value;
+  };
+  // Thông báo lỗi không bao giờ được ném: thunk có thể ném object không có prototype hoặc có toString lỗi.
+  const errorText = (error) => {
     try {
-      let previous = item;
-      for (const stage of stages) previous = await stage(previous, item, index);
-      return previous;
+      return String(error?.message ?? error);
     } catch {
-      return null;
+      return "lỗi không đọc được";
     }
-  }));
+  };
+  // Mỗi kết quả null (hay ngoại lệ) của một thunk/stage tự ghi đúng một bản ghi parallel[i]/pipeline[i].
+  // Có thể trùng với bản ghi agent() lỗi bên trong thunk, nhưng không bao giờ mất bản ghi.
+  const group = async (kind, source, work) => {
+    const startPhase = currentPhase;
+    const where = startPhase ? ` (giai đoạn ${startPhase})` : "";
+    // Như Array.prototype.map: bỏ qua vị trí trống của mảng thưa, giữ nguyên chỉ số.
+    return Promise.all(Array.prototype.map.call(source, async (entry, index) => {
+      try {
+        const value = await work(entry, index);
+        if (value === null || value === undefined) {
+          recordFailure(`${kind}[${index}]${where}`, `${kind} trả null`);
+        }
+        return value;
+      } catch (error) {
+        recordFailure(`${kind}[${index}]${where}`, errorText(error));
+        return null;
+      }
+    }));
+  };
+  const parallel = (thunks) => group("parallel", thunks, (thunk) => thunk());
+  const pipeline = (items, ...stages) => group("pipeline", items, async (item, index) => {
+    let previous = item;
+    for (const stage of stages) previous = await stage(previous, item, index);
+    return previous;
+  });
 
   const nondeterministic = () => { throw new Error("Workflow cần giá trị xác định. Hãy truyền giá trị qua args."); };
   const OriginalDate = Date;
@@ -94,9 +131,29 @@ function installApi() {
   Object.defineProperty(OriginalDate.prototype, "constructor", { value: DeterministicDate });
   Object.defineProperty(Math, "random", { value: nondeterministic });
 
+  // Có bước lỗi thì kết quả không được coi là thành công: thêm failedSteps và hạ status.
+  // Chỉ đổi status khi script báo thành công ("done") hoặc không khai status; mọi status khác
+  // (failed, partial, needs_decision, no_review, kết quả riêng của script...) giữ nguyên.
+  const withFailedSteps = (returned) => {
+    if (!failedSteps.length) return returned;
+    // Kết quả không phải object (null, chuỗi, mảng) giữ nguyên để không đổi hợp đồng của script tự viết;
+    // runner vẫn báo các bước lỗi qua tin hoàn thành (op "failed_steps").
+    const isObject = returned !== null && typeof returned === "object" && !Array.isArray(returned);
+    if (!isObject) return returned;
+    // Chuẩn hoá qua JSON trước khi spread để giữ đúng giá trị tuần tự hóa (Date, toJSON...) như khi không có bước lỗi.
+    // toJSON trả undefined thì kết quả tuần tự hóa là null, giống khi không có bước lỗi.
+    const json = stringify(returned);
+    const plain = json === undefined ? null : parse(json);
+    if (plain === null || typeof plain !== "object" || Array.isArray(plain)) return plain;
+    return { ...plain, status: plain.status === undefined || plain.status === "done" ? "partial" : plain.status, failedSteps };
+  };
+
   const complete = async (run) => {
     try {
-      const value = (await run()) ?? null;
+      const returned = (await run()) ?? null;
+      const value = withFailedSteps(returned);
+      // Kết quả giữ đủ mọi bản ghi; tin IPC bị giới hạn kích thước nên chỉ gửi tối đa 200 bản đầu kèm tổng số.
+      if (failedSteps.length) safeSend({ op: "failed_steps", steps: failedSteps.slice(0, 200), total: failedSteps.length });
       const json = stringify(value) ?? "null";
       let count = 0;
       for (let offset = 0; offset < json.length;) {

@@ -187,10 +187,10 @@ const names = Object.keys(jobs);
 const outputs = await parallel(names.map((name) => jobs[name]));
 const got = Object.fromEntries(names.map((name, index) => [name, outputs[index]]));
 
-// Giữ kết quả của các trục còn lại khi một trục lỗi; chỉ trả null khi không trục nào có kết quả.
+// Giữ kết quả của các trục còn lại khi một trục lỗi; chỉ trả status "failed" khi không trục nào có kết quả.
 const specOut = got.spec?.value;
 const adversarialOut = got.adversarial?.value;
-if (!got.quality && !specOut && !adversarialOut) return null;
+if (!got.quality && !specOut && !adversarialOut) return { status: "failed", reason: "Cả ba trục review (chất lượng, Spec, adversarial) lỗi hoặc không trả đúng schema: chưa review xong, không coi là sạch." };
 const qualityFailed = !got.quality;
 if (qualityFailed) log("Trục chất lượng lỗi hoặc không trả đúng schema; giữ kết quả các trục còn lại.");
 const review = got.quality?.value ?? { findings: [] };

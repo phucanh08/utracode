@@ -18,7 +18,7 @@ import { workflowMetadataKey } from '../server/workflow/agents.ts';
 import { createRun, readResult, readRun, readSteps, runsRoot, updateRun } from '../server/workflow/run-store.ts';
 import { runWorkflow, sandboxFlags } from '../server/workflow/runner.ts';
 import { loadWorkflow, prepareWorkflow } from '../server/workflow/source.ts';
-import { agentProfiles, maxWorkerDepth, modeIds, roleOptions, withReferenceList, withToolRestrictions, workerDepthKey, workerHandoff, workerSystemPrompt, workflowMaker } from '../shared/profiles.ts';
+import { agentProfiles, maxWorkerDepth, modeIds, roleOptions, withReferenceList, withToolRestrictions, noSubWorkersKey, worker, workerDepthKey, workerHandoff, workerSystemPrompt, workflowMaker } from '../shared/profiles.ts';
 import { agentReferences } from '../server/agent-references.generated.ts';
 
 const callerId = 'caller';
@@ -254,10 +254,13 @@ test('holds at most four agent slots through archive and creates at most 50 per 
     return { first, overflow };
   `);
 
+  // Hợp đồng O5: bước agent() trả null làm kết quả object thành partial kèm tên bước.
   assert.deepEqual(result, {
     value: {
       first: Array.from({ length: 50 }, (_, i) => 'item ' + i),
       overflow: Array(5).fill(null),
+      status: 'partial',
+      failedSteps: Array.from({ length: 5 }, (_, i) => ({ step: 'overflow ' + i, reason: 'agent() trả null' })),
     },
     created: 50,
     spent: 0,
@@ -385,7 +388,10 @@ test('budget reports spent tokens and rejects another agent after exhaustion', a
   `, { maxTokens: 7 });
 
   assert.deepEqual(result, {
-    value: { before: [0, 7], first: 'finished', after: [7, 0], second: null },
+    value: {
+      before: [0, 7], first: 'finished', after: [7, 0], second: null,
+      status: 'partial', failedSteps: [{ step: 'over budget', reason: 'agent() trả null' }],
+    },
     created: 1,
     spent: 7,
   });
@@ -1251,7 +1257,11 @@ test('review-verify keeps Spec and adversarial results when the quality axis fai
   const verifier = fake.children.find(({ request }) => request.title === 'Kiểm chứng batch').request;
   assert.ok(verifier.prompt.includes('Điều kiện R1 đầy đủ'));
   const none = fakePaseo({ waitForFinish: () => ({ status: 'idle', lastMessage: '{}' }) });
-  assert.equal((await run(none, '', { workflow, args: { scope: 'x' } })).value, null);
+  // Cả ba trục lỗi: không được trả null như thể hoàn thành (O5), phải là failed kèm tên bước.
+  const allFailed = (await run(none, '', { workflow, args: { scope: 'x' } })).value;
+  assert.equal(allFailed.status, 'failed');
+  assert.match(allFailed.reason, /chưa review xong/);
+  assert.ok(allFailed.failedSteps.some(({ step }) => step.startsWith('Review diff')), JSON.stringify(allFailed.failedSteps));
 });
 
 test('review-verify scope check reads the diff between the pinned refs, not the working tree', async () => {
@@ -1693,7 +1703,12 @@ test('bundled review-verify avoids the reviewer provider: switches providers, el
       name: 'an explicit verifier provider equal to the effective reviewer provider stays an error (no spawn)',
       args: { verifier: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' } },
       launches: ['claude/claude-opus-5-5'],
-      value: qualityOnlyResult([uncertain], acceptF1('High chưa kiểm chứng được: nghiêng về phía sửa.')),
+      value: {
+        ...qualityOnlyResult([uncertain], acceptF1('High chưa kiểm chứng được: nghiêng về phía sửa.')),
+        // Verifier bị từ chối nên bước null được ghi lại: kết quả là partial, không phải thành công (O5).
+        status: 'partial',
+        failedSteps: [{ step: 'Kiểm chứng batch (giai đoạn Kiểm chứng finding)', reason: 'agent() trả null' }],
+      },
       error: true,
     },
   ]) {
@@ -1915,7 +1930,8 @@ test('chained resume preserves duplicate occurrences and fallback token savings,
     first: 'duplicate 1', second: 'duplicate 2',
     fallback: { provider: 'codex', model: 'gpt-6.2-sol', value: 'fallback result' }, recovered: null, spent: 23,
   };
-  assert.deepEqual(original.value, expected);
+  // Lần chạy đầu có bước null nên bị đánh dấu partial kèm tên bước (O5).
+  assert.deepEqual(original.value, { ...expected, status: 'partial', failedSteps: [{ step: 'retry null', reason: 'agent() trả null' }] });
   const originalSteps = await readSteps(original.id);
   assert.equal(originalSteps.length, 3);
   assert.notEqual(originalSteps[0].key, originalSteps[1].key);
@@ -1939,7 +1955,11 @@ test('chained resume preserves duplicate occurrences and fallback token savings,
     .replace('return { first', `const miss = await agent("budget miss", ${workflowSelection});
     return { miss, first`));
   const chained = await completed(await start({ resumeFromRunId: resumed.id, budget: { maxTokens: 0 } }));
-  assert.deepEqual(chained.value, { ...resumed.value, spent: 0, miss: null });
+  // Bước 'budget miss' chủ ý bị từ chối (hết ngân sách) nên kết quả là partial kèm tên bước (O5).
+  assert.deepEqual(chained.value, {
+    ...resumed.value, spent: 0, miss: null,
+    status: 'partial', failedSteps: [{ step: 'budget miss', reason: 'agent() trả null' }],
+  });
   assert.match(chained.text, /4 bước dùng cache, tiết kiệm 23 token/);
   assert.deepEqual(await readSteps(chained.id), resumedSteps);
   assert.equal(fake.children.length, originalLaunches + 1);
@@ -3680,4 +3700,247 @@ test('P8 workflows load with valid frontmatter, and the new explorer and doc-wri
   const { systemPrompt } = fake.children.at(-1).request.config;
   assert.match(systemPrompt, /^- recon-protocol\.md$/m);
   assert.doesNotMatch(systemPrompt, /Red flags/);
+});
+
+// --- allowSubWorkers (O7) và prompt ủy quyền không trùng (O1/O2) ---
+const openTools = async (hooks, fake, metadata) => {
+  const request = { workspaceId, metadata, purpose: 'interactive', tools: [], appendSystemPrompt: [] };
+  const opened = await hooks.get('agent.open.before')({ request }, { paseo: fake.paseo });
+  return { names: opened.tools.map(({ name }) => name), appended: opened.appendSystemPrompt.join('\n\n') };
+};
+const occurrences = (text, needle) => text.split(needle).length - 1;
+
+test('allowSubWorkers=false: harness gives the child no create_worker, and execute refuses if called anyway', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo({ models: workerModels });
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const create = (input, agent = main) => execute(hooks, fake, agent, 'create_worker', { ...workerInput, ...claudeSelection, ...input });
+
+  // Mặc định giữ hành vi cũ: con tầng 1 vẫn có create_worker.
+  assert.ok(!(await create({})).isError);
+  assert.equal(fake.children[0].request.metadata[noSubWorkersKey], undefined);
+  assert.ok((await openTools(hooks, fake, fake.children[0].request.metadata)).names.includes('create_worker'));
+
+  const locked = await create({ allowSubWorkers: false });
+  assert.ok(!locked.isError, locked.text);
+  const metadata = fake.children[1].request.metadata;
+  assert.equal(metadata[noSubWorkersKey], true);
+  assert.equal(metadata[workerDepthKey], 1);
+  const { names, appended } = await openTools(hooks, fake, metadata);
+  assert.ok(!names.includes('create_worker'));
+  assert.match(appended, /không tạo agent con/);
+  assert.ok(!appended.includes('Khi công việc có phần nhỏ độc lập'));
+
+  // execute vẫn từ chối nếu bị gọi (kể cả khi tool được cấp nhầm).
+  const request = { ...structuredClone({ id: 'c', workspaceId, cwd: tmpdir(), metadata }), purpose: 'interactive', tools: [] };
+  const base = await hooks.get('agent.open.before')({ request: { ...request, metadata: { [workerDepthKey]: 1 } } }, { paseo: fake.paseo });
+  const tool = base.tools.find(({ name }) => name === 'create_worker');
+  const refused = await tool.execute(tool.input.parse({ ...workerInput, ...claudeSelection }), {
+    agent: { id: 'c', workspaceId, cwd: tmpdir(), metadata }, paseo: fake.paseo, signal: new AbortController().signal,
+  });
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /tắt việc tạo Worker con/);
+  assert.equal(fake.children.length, 2);
+});
+
+test('delegation guidance appears exactly once per worker prompt and tier 3 never gets it', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo({ models: workerModels });
+  const marker = 'Khi công việc có phần nhỏ độc lập';
+  const system = [worker, ...Object.values(agentProfiles).filter(({ id }) => id !== workflowMaker.id)]
+    .map((profile) => workerSystemPrompt(profile));
+  for (const prompt of system) assert.equal(occurrences(prompt, marker), 0);
+  assert.ok(!worker.systemPrompt.includes('create_worker'));
+
+  for (const depth of [1, 2]) {
+    const { appended } = await openTools(hooks, fake, { [workerDepthKey]: depth });
+    assert.equal(occurrences(appended, marker), 1, `tầng ${depth}`);
+    // Prompt cuối cùng (system + hook) chỉ có một bản.
+    assert.equal(occurrences(`${system[0]}\n\n${appended}`, marker), 1);
+    assert.equal(occurrences(`${system[0]}\n\n${appended}`, 'Tổng hợp kết quả của Worker con'), 1);
+    assert.equal(occurrences(`${system[0]}\n\n${appended}`, '| Mức | Loại việc | Gợi ý |'), 1);
+  }
+  const tier3 = await openTools(hooks, fake, { [workerDepthKey]: maxWorkerDepth });
+  assert.equal(occurrences(`${system[0]}\n\n${tier3.appended}`, marker), 0);
+  assert.ok(!/được tạo Worker|có thể dùng công cụ create_worker/.test(`${system[0]}\n\n${tier3.appended}`));
+  assert.match(tier3.appended, /không tạo agent con/);
+});
+
+// --- O5: bước agent()/parallel/pipeline lỗi không được tổng hợp như thành công ---
+const planCheck = { ok: true, planPath: 'plans/p/plan.md', files: ['plans/p/plan.md'], phaseCount: 1, totalLines: 40, title: 'Plan thử', reason: '' };
+
+test('plan-redteam: every reviewer null -> status failed with step names; one reviewer null -> partial, never done', async () => {
+  const workflow = await loadWorkflow(tmpdir(), { name: 'utracode:plan-redteam' });
+  const respond = (reviewers) => fakePaseo({
+    waitForFinish({ title }) {
+      if (title === 'Kiểm tra plan') return { status: 'idle', lastMessage: JSON.stringify(planCheck) };
+      return { status: 'idle', lastMessage: JSON.stringify(reviewers[title] ?? { nope: true }) };
+    },
+  });
+
+  const none = (await run(respond({}), '', { workflow, args: { plan: 'plans/p' } })).value;
+  assert.equal(none.status, 'failed');
+  // Mỗi reviewer null có bản của agent() (tên bước) và bản của nhóm parallel[i] (quyết định A: có thể trùng, không mất).
+  const names = (value) => value.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, '')).sort();
+  assert.deepEqual(names(none), ['Red-team Assumption Destroyer', 'Red-team Security Adversary', 'parallel[0]', 'parallel[1]']);
+
+  const some = (await run(respond({ 'Red-team Security Adversary': { findings: [] } }), '', { workflow, args: { plan: 'plans/p' } })).value;
+  assert.equal(some.status, 'partial', JSON.stringify(some).slice(0, 400));
+  assert.deepEqual(names(some), ['Red-team Assumption Destroyer', 'parallel[1]']);
+
+  const clean = (await run(respond({
+    'Red-team Security Adversary': { findings: [] }, 'Red-team Assumption Destroyer': { findings: [] },
+  }), '', { workflow, args: { plan: 'plans/p' } })).value;
+  assert.equal(clean.status, 'done');
+  assert.equal(clean.failedSteps, undefined);
+});
+
+test('runner records failed parallel/pipeline steps, keeps explicit non-success statuses and non-object results', async () => {
+  const fake = fakePaseo();
+  const thrown = (await run(fake, `
+    const out = await parallel([() => { throw new Error("boom"); }, async () => 1]);
+    const piped = await pipeline([1, 2], async (n) => { if (n === 2) throw new Error("stage"); return n; });
+    return { status: "done", out, piped };
+  `)).value;
+  assert.equal(thrown.status, 'partial');
+  assert.deepEqual(thrown.failedSteps.map(({ step, reason }) => [step, reason]), [['parallel[0]', 'boom'], ['pipeline[1]', 'stage']]);
+  assert.deepEqual(thrown.out, [null, 1]);
+
+  const kept = (await run(fakePaseo(), `
+    await parallel([() => { throw new Error("x"); }]);
+    return { status: "needs_decision", questions: [] };
+  `)).value;
+  assert.equal(kept.status, 'needs_decision');
+  assert.equal(kept.failedSteps.length, 1);
+
+  assert.equal((await run(fakePaseo(), `await parallel([() => { throw new Error("x"); }]); return "text";`)).value, 'text');
+  const ok = (await run(fakePaseo(), `return { status: "done", out: await parallel([async () => 1]) };`)).value;
+  assert.deepEqual(ok, { status: 'done', out: [1] });
+});
+
+test('lead with a roster gets team instructions only when the child can still delegate', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'utracode-roster-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await hostLibrary(t);
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const make = (metadata, extra = {}) => execute(hooks, fake, { id: 'caller', workspaceId, cwd: directory, metadata }, 'create_worker', {
+    ...workerInput, ...claudeSelection, workflow: 'utracode:triage', ...extra,
+  });
+  const lastPrompt = () => fake.children.at(-1).request.prompt;
+
+  assert.ok(!(await make({})).isError);
+  assert.match(lastPrompt(), /Gọi member bằng `create_worker`/);
+  for (const [metadata, extra] of [[{ [workerDepthKey]: maxWorkerDepth - 1 }, {}], [{}, { allowSubWorkers: false }]]) {
+    assert.ok(!(await make(metadata, extra)).isError);
+    assert.ok(!lastPrompt().includes('Gọi member bằng `create_worker`'));
+    assert.ok(!lastPrompt().includes('## Team'));
+    assert.match(lastPrompt(), /không có công cụ tạo Worker con/);
+  }
+});
+
+test('runner keeps JSON semantics, survives hostile errors, records null thunk results and the phase at step start', async () => {
+  const date = (await run(fakePaseo({ waitForFinish: () => ({ status: 'idle', lastMessage: null }) }), `await agent("x", { label: "bước x", ...${workflowSelection} }); return { when: new Date("2025-01-01") };`)).value;
+  assert.equal(date.when, '2025-01-01T00:00:00.000Z');
+  assert.equal(date.status, 'partial');
+  assert.equal(date.failedSteps[0].step, 'bước x');
+
+  const hostile = (await run(fakePaseo(), `
+    const out = await parallel([() => { throw Object.create(null); }, async () => "ok"]);
+    const piped = await pipeline([1], () => { throw Object.create(null); });
+    return { out, piped };
+  `)).value;
+  assert.deepEqual(hostile.out, [null, 'ok']);
+  assert.equal(hostile.status, 'partial');
+  assert.equal(hostile.failedSteps.length, 2);
+
+  const nulls = (await run(fakePaseo(), `
+    const a = await parallel([() => null, async () => 1]);
+    const b = await pipeline([1], () => null);
+    return { status: "done", a, b };
+  `)).value;
+  assert.equal(nulls.status, 'partial');
+  assert.deepEqual(nulls.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, '')),
+    ['parallel[0]', 'pipeline[0]']);
+
+  const phased = (await run(fakePaseo({ waitForFinish: () => ({ status: 'idle', lastMessage: null }) }), `
+    phase("A");
+    const pending = agent("work", ${workflowSelection});
+    phase("B");
+    await pending;
+    return { status: "done" };
+  `)).value;
+  assert.equal(phased.failedSteps[0].step, 'work (giai đoạn A)');
+
+  // Thunk trả agent() null: có cả bản của agent() lẫn bản của nhóm.
+  const once = (await run(fakePaseo({ waitForFinish: () => ({ status: 'idle', lastMessage: null }) }), `
+    return { status: "done", out: await parallel([() => agent("p", { label: "L", ...${workflowSelection} })]) };
+  `)).value;
+  // Quyết định A: thunk trả null luôn tự ghi một bản, nên có thể trùng với bản của agent() nhưng không bao giờ mất.
+  assert.deepEqual(once.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, '')), ['L', 'parallel[0]']);
+});
+
+test('runner: overlapping groups keep one record per null, toJSON undefined stays null, group phase is captured at start', async () => {
+  const overlap = (await run(fakePaseo(), `
+    const [a, b] = await Promise.all([
+      parallel([async () => { await null; await null; return null; }]),
+      pipeline([1], async () => { throw new Error("x"); }),
+    ]);
+    const [c, d] = await Promise.all([parallel([() => null]), parallel([() => null])]);
+    return { status: "done", a, b, c, d };
+  `)).value;
+  assert.deepEqual(overlap.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, '')).sort(),
+    ['parallel[0]', 'parallel[0]', 'parallel[0]', 'pipeline[0]']);
+
+  const hidden = await run(fakePaseo(), `
+    await parallel([() => null]);
+    const value = { marker: 1 };
+    Object.defineProperty(value, "toJSON", { value: () => undefined });
+    return value;
+  `);
+  assert.equal(hidden.value, null);
+
+  const phased = (await run(fakePaseo(), `
+    phase("A");
+    const pending = parallel([async () => { await null; await null; throw new Error("boom"); }]);
+    phase("B");
+    await pending;
+    return { status: "done" };
+  `)).value;
+  assert.equal(phased.failedSteps[0].step, 'parallel[0] (giai đoạn A)');
+});
+
+test('runner: pipeline captures the item once, skips sparse holes like map, and calls thunks without a bound this', async () => {
+  const value = (await run(fakePaseo(), `
+    const items = [1];
+    const piped = await pipeline(items, async (prev) => { items[0] = 2; return prev; }, async (prev, item) => [prev, item]);
+    let calls = 0;
+    const sparse = await pipeline(Array(2), async () => { calls++; return 5; });
+    const strict = await parallel([function () { "use strict"; return this === undefined; }]);
+    return { piped, calls, sparse: sparse.length, strict };
+  `)).value;
+  assert.deepEqual(value, { piped: [[1, 1]], calls: 0, sparse: 2, strict: [true] });
+});
+
+test('runner: every null of overlapping and nested groups has its own record, with no cap', async () => {
+  const nulls = (await run(fakePaseo({ waitForFinish: () => ({ status: 'idle', lastMessage: null }) }), `
+    const [a, b] = await Promise.all([
+      parallel([async () => { await null; return agent("x", { label: "A", ...${workflowSelection} }); }, async () => 1]),
+      pipeline([1, 2], async (n) => { await null; await null; return n === 1 ? null : n; }),
+    ]);
+    const nested = await parallel([async () => (await parallel([() => agent("y", { label: "inner", ...${workflowSelection} })]))[0]]);
+    const many = await parallel(Array.from({ length: 120 }, () => () => null));
+    return { status: "done", a, b, nested, many: many.length };
+  `)).value;
+  const steps = nulls.failedSteps.map(({ step }) => step.replace(/ \(giai đoạn.*\)$/, ''));
+  const count = (name) => steps.filter((step) => step === name).length;
+  // a[0] null: agent A + parallel[0]; b[0] null: pipeline[0]; nested: inner + parallel[0] trong + parallel[0] ngoài;
+  // many: 120 thunk null nên 120 bản parallel[0..119], không bị cắt ở 50 (tổng 3 + 120 bản parallel[i]).
+  assert.equal(count('A'), 1);
+  assert.equal(count('inner'), 1);
+  assert.equal(count('pipeline[0]'), 1);
+  assert.equal(count('parallel[0]'), 4);
+  assert.equal(steps.filter((step) => /^parallel\[\d+\]$/.test(step)).length, 3 + 120);
+  assert.equal(nulls.many, 120);
+  assert.equal(nulls.status, 'partial');
 });
