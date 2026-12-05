@@ -9,6 +9,6 @@ Người dùng vừa gõ lệnh /docs-migrate. Hãy chuyển tài liệu của r
 - Giao một Worker chạy workflow `utracode:update-documentation` (dùng bản repo `.utracode/workflows/update-documentation.md` nếu có) với mode `migrate`. Điều phối theo quy trình sẵn có: brief, review, báo cáo.
 - Phạm vi/ghi chú từ người dùng (nguyên văn): $ARGUMENTS
 - Đích: AGENTS.md + CLAUDE.md (`@AGENTS.md`) + docs/ + docs/decisions. Lập bảng ánh xạ tệp/mục cũ → đích mới; quyết định còn hiệu lực chuyển thành ADR.
-- Trước khi xoá hoặc gộp bất kỳ tệp cũ nào, dừng ở `[CẦN QUYẾT ĐỊNH]` kèm bảng ánh xạ; chỉ xoá sau khi người dùng duyệt. CLAUDE.md và README.md đã có nội dung thì giữ nguyên.
+- Trước khi xoá hoặc gộp bất kỳ tệp cũ nào, dừng ở `[CẦN QUYẾT ĐỊNH]` kèm bảng ánh xạ; chỉ xoá sau khi người dùng duyệt. CLAUDE.md đã có nội dung thì giữ nguyên, chỉ thêm dòng `@AGENTS.md`; README.md giữ phần giới thiệu, cài đặt.
 - Worker được commit trong phạm vi docs (stage đúng path), không push, không mở PR.
 - Báo cáo bằng tiếng Việt như thường lệ: kết luận, tệp đã đổi, SHA, bằng chứng kiểm chứng, phần còn vướng.
