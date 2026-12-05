@@ -10,7 +10,7 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Repo chưa gắn 
 
 ### Added — `feat/docs-slash-commands` (2026-12-04)
 
-- Slash command `/docs-init` và `/docs-update` trong composer: gửi cho agent hiện tại prompt giao Worker chạy `update-documentation` mode init/update/migrate; logic chọn nhánh ở `shared/commands.ts` có test.
+- Slash command `/docs-init` và `/docs-update` trong composer: gửi cho agent hiện tại prompt giao Worker chạy `update-documentation` mode init/update; logic chọn nhánh ở `shared/commands.ts` có test.
 - Hai lệnh dùng được trong chat mới: đăng ký `context: "workspace"`; chat mới tạo agent Main mới trong workspace và mở tab, chat có agent gửi cho agent đó.
 
 ### Added — slash command theo tệp
