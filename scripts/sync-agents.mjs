@@ -1,6 +1,7 @@
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { parse } from "yaml";
 import { z } from "zod";
+import { parseCommandFiles } from "./command-file.mjs";
 import { parseAgentFile, parseWorkerFile } from "../server/library/agent-file.ts";
 
 const agentsDirectory = new URL("../.utracode/agents/", import.meta.url);
@@ -156,4 +157,18 @@ await writeFile(
   "// Sinh bằng npm run sync:agents.\n\n" +
     `export const bundledScripts = ${JSON.stringify(bundledScripts, null, 2)};\n\n` +
     `export const sandboxChildSource = ${JSON.stringify(sandboxChildSource)};\n`,
+);
+
+// Slash command đi kèm: .utracode/commands/*.md -> shared/commands.generated.ts (client import được).
+const commandsDirectory = new URL("../.utracode/commands/", import.meta.url);
+const commandFiles = (await readdir(commandsDirectory, { withFileTypes: true }))
+  .filter((entry) => entry.isFile()).map(({ name }) => name).sort();
+const bundledCommands = parseCommandFiles(await Promise.all(commandFiles.map(async (file) => ({
+  file,
+  source: await readFile(new URL(file, commandsDirectory), "utf8"),
+}))));
+await writeFile(
+  new URL("../shared/commands.generated.ts", import.meta.url),
+  "// Sinh từ .utracode/commands bằng npm run sync:agents.\n\n" +
+    `export const bundledCommands: readonly {\n  name: string;\n  description: string;\n  argumentHint: string;\n  argumentDefault?: string;\n  title?: string;\n  template: string;\n}[] = ${JSON.stringify(bundledCommands, null, 2)};\n`,
 );

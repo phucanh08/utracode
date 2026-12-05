@@ -6,7 +6,7 @@ Tài liệu chi tiết (mô hình Worker, workflow, provider/model, resume, lưu
 
 ## Yêu cầu
 
-- Paseo `>=0.18.2` (khai báo trong [paseo-plugin.json](paseo-plugin.json)).
+- Paseo `>=0.19.0` (khai báo trong [paseo-plugin.json](paseo-plugin.json)).
 - Node.js và npm để chạy test và typecheck. Repo không ghi phiên bản Node tối thiểu (`engines` không có); test dùng `node --test`.
 
 ## Cài đặt và dùng thử
@@ -21,9 +21,9 @@ Việc nên làm sau khi cài: gọi `run_workflow` hoặc `create_worker` với
 |---|---|
 | `paseo-plugin.json` | Manifest plugin (id, tên, phiên bản Paseo yêu cầu) |
 | `index.server.ts`, `server/` | Phía server: công cụ, hook, Worker, runner workflow, lưu run |
-| `index.client.tsx`, `client/` | Phía client: màn Settings cho Workflows và Agents |
+| `index.client.tsx`, `client/` | Phía client: màn Settings cho Workflows và Agents; slash command đi kèm ([architecture.md](docs/architecture.md#slash-command)) |
 | `shared/` | Kiểu và hàm dùng chung cho client và server |
-| `.utracode/agents/`, `.utracode/workflows/` | **Nguồn** của agent và workflow đi kèm |
+| `.utracode/agents/`, `.utracode/workflows/`, `.utracode/commands/` | **Nguồn** của agent, workflow và slash command đi kèm |
 | `scripts/sync-agents.mjs` | Sinh các tệp `*.generated.ts` từ `.utracode/` |
 | `test/` | Test (`node --test`) |
 | `docs/` | Tài liệu bền vững: kiến trúc, workflow, thuật ngữ, ADR |

@@ -4,6 +4,23 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Repo chưa gắn 
 
 ## [Unreleased]
 
+### Added — `/docs-migrate`
+
+- Mode `migrate` của `update-documentation` và slash command `/docs-migrate`: chuyển docs repo cũ sang bộ khung AGENTS.md/CLAUDE.md/docs/decisions qua bảng ánh xạ cũ→mới; xoá hoặc gộp tệp cũ chỉ sau `[CẦN QUYẾT ĐỊNH]`.
+
+### Added — `feat/docs-slash-commands` (2026-12-04)
+
+- Slash command `/docs-init` và `/docs-update` trong composer: gửi cho agent hiện tại prompt giao Worker chạy `update-documentation` mode init/update; logic chọn nhánh ở `shared/commands.ts` có test.
+- Hai lệnh dùng được trong chat mới: đăng ký `context: "workspace"`; chat mới tạo agent Main mới trong workspace và mở tab, chat có agent gửi cho agent đó.
+
+### Added — slash command theo tệp
+
+- `.utracode/commands/<name>.md` (frontmatter `description`, `argumentHint`, `argumentDefault`, `title`; `$ARGUMENTS` trong prompt mẫu), đóng gói qua `sync:agents` thành `shared/commands.generated.ts`; `/docs-init` và `/docs-update` chuyển sang hai tệp này (lời văn dòng phạm vi đổi nhẹ khi không có args).
+
+### Changed — `feat/docs-slash-commands`
+
+- Yêu cầu Paseo `>=0.19.0` (cần `workspaceLayout` để biết agent đang focus); devDependency `@getpaseo/plugin` 0.19.1.
+
 ### Added — `docs/agents-md-architecture` (2026-12-04)
 
 - `AGENTS.md` (mục lục docs và luật viết docs), `CLAUDE.md` chỉ trỏ `@AGENTS.md`; `docs/architecture.md`, `docs/workflows.md`, `docs/glossary.md`; `docs/decisions/` với 18 ADR.

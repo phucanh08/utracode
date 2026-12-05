@@ -1,10 +1,10 @@
-# Ba mode tài liệu: init, update, summarize
+# Bốn mode tài liệu: init, update, migrate, summarize
 
 Dùng cho `update-documentation`. **Không viết hay sửa code**; chỉ sửa tệp tài liệu trong phạm vi sở hữu. Tài liệu chỉ cam kết điều đã đối chiếu với mã, cấu hình, test hoặc lệnh chạy thật. Thư mục và cấu trúc tài liệu theo quy ước của repo; repo chưa có quy ước thì dùng bộ khung bên dưới (mặc định `docs/`). Đọc `AGENTS.md` (hoặc `CLAUDE.md` nếu chưa có) và bảng chỉ mục docs của nó trước khi đọc hay viết bất kỳ tài liệu nào. Ngưỡng cỡ tệp lấy từ cấu hình repo (`docs.maxLoc`), mặc định 800 dòng.
 
 ## Bộ khung AGENTS.md (cho repo chưa có quy ước docs)
 
-Repo đã có quy ước riêng (bảng docs trong `AGENTS.md`/`CLAUDE.md`, thư mục docs, ADR) thì giữ và làm theo, không dựng lại bộ này. Chưa có thì mode init dựng:
+Repo đã có quy ước riêng (bảng docs trong `AGENTS.md`/`CLAUDE.md`, thư mục docs, ADR) thì giữ và làm theo, không dựng lại bộ này; muốn chuyển sang bộ này thì dùng mode migrate. Chưa có thì mode init dựng:
 
 - `AGENTS.md`, **≤150 dòng**: repo map, lệnh build/test, luật quan trọng, **bảng chỉ mục docs** (mỗi doc một dòng "What's in it"), luật viết docs bên dưới. Quá 150 dòng thì tách phần trỏ có điều kiện sang `docs/agents-md-refs/` và để lại con trỏ.
 - `CLAUDE.md`: chỉ tạo bản một dòng `@AGENTS.md` khi `CLAUDE.md` **chưa tồn tại**. Đã có nội dung thì giữ nguyên; chỉ thêm dòng tham chiếu `@AGENTS.md` khi handoff cho phép, và chỉ chuyển lệnh/luật sang `AGENTS.md` khi được giao.
@@ -59,6 +59,17 @@ Repo chưa có hoặc có rất ít tài liệu.
 | ≥7 | 4–5 (**tối đa 5**) |
 
 Chia theo LOC: tệp lớn nhất có reader riêng, các reader không chồng tệp. Ít tệp nhưng rất dài (≥ ~1000 dòng) thì có thể tách một tệp theo đoạn.
+
+## Mode migrate
+
+Repo đã có docs theo quy ước riêng (README, `docs/` tự đặt, CLAUDE.md dài…), người dùng muốn chuyển sang bộ khung AGENTS.md. Không dùng cho repo đã có bộ khung (dùng update).
+
+1. Khảo sát mã và đọc toàn bộ docs hiện có như update (reader song song theo bảng fan-out, chỉ đọc).
+2. **Bảng ánh xạ**: mỗi tệp/mục cũ một dòng `nguồn | đích | hành động | lý do`. Hành động: giữ, chuyển vào doc X, chuyển thành ADR (`docs/decisions/NNNN-*.md`, chỉ quyết định còn hiệu lực), xoá vì lỗi thời hoặc trùng. Nội dung chỉ chuyển sau khi đối chiếu với mã.
+3. Viết bộ khung mới theo mục "Bộ khung AGENTS.md" và luật viết docs; tệp cũ chưa bị đụng.
+4. **Cổng xoá**: trước khi xoá hoặc gộp tệp cũ, dừng và báo `[CẦN QUYẾT ĐỊNH]` kèm bảng ánh xạ. Chỉ xoá sau khi được duyệt (hoặc handoff đã cho phép rõ). Chưa duyệt thì chỉ commit phần tạo mới.
+5. `CLAUDE.md` đã có nội dung: giữ nguyên, chỉ thêm dòng `@AGENTS.md`; chuyển luật/lệnh từ đó sang `AGENTS.md` chỉ khi được duyệt (đưa vào cùng `[CẦN QUYẾT ĐỊNH]`). `README.md` giữ (giới thiệu, cài đặt); chỉ bỏ phần trùng với docs mới khi được duyệt.
+6. Kiểm cỡ tệp và link; sửa mọi link trỏ tới tệp đã chuyển hoặc xoá.
 
 ## Mode summarize
 

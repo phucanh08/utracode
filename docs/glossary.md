@@ -8,6 +8,7 @@ Mỗi mục một dòng định nghĩa; chi tiết nằm ở tài liệu đượ
 | **Worker** | Agent tạo qua `create_worker` từ một định nghĩa agent. Xem [architecture.md](architecture.md#tạo-worker). |
 | **Tầng** | Số tầng ủy quyền của Worker, lưu trong metadata (tối đa 3, `maxWorkerDepth` ở `shared/profiles.ts`). Tầng 3 không tạo Worker con; `allowSubWorkers: false` cũng chặn ([ADR-0018](decisions/0018-allow-sub-workers.md)). |
 | **lead / team / member** | `agent` trong frontmatter workflow là lead; `team` là roster member lead được gọi. Mô hình Main → lead → member → trợ lý. |
+| **Slash command** | Lệnh gõ trong composer, định nghĩa bằng `.utracode/commands/<name>.md`; gửi prompt cho Main hoặc tạo Main mới. Xem [architecture.md](architecture.md#slash-command). |
 | **Workflow hướng dẫn** | `.utracode/workflows/<id>.md`: văn bản Main hoặc Worker đọc và làm theo. |
 | **Workflow script** | `.utracode/workflows/<id>.workflow.js`: mã chạy trong sandbox bằng `run_workflow`, điều phối nhiều `agent()`. Xem [workflows.md](workflows.md#workflow-script). |
 | **Run** | Một lần chạy workflow script, lưu bền trên đĩa, resume được. Xem [architecture.md](architecture.md#lưu-run-kết-quả-và-resume). |

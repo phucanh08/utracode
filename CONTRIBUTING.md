@@ -17,6 +17,7 @@ Cả hai lệnh kiểm phải pass trước khi mở PR. `npm run typecheck` t�
 Các tệp sau do `scripts/sync-agents.mjs` sinh từ `.utracode/`, **không sửa tay**:
 
 - `shared/agent-profiles.generated.ts`
+- `shared/commands.generated.ts`
 - `server/agent-references.generated.ts`
 - `server/default-workflows.generated.ts`
 - `server/workflow/assets.generated.ts`
@@ -33,6 +34,10 @@ Bản đi kèm plugin nằm trong `.utracode/`:
 - ID là slug viết thường, tối đa 64 ký tự; mỗi tệp tối đa 128 KiB.
 
 Sau khi sửa, chạy `npm run sync:agents`, `npm test` và `npm run typecheck`. Thứ tự ưu tiên khi nạp (repo, host, đi kèm) và các giới hạn khác: xem mục "Tuỳ chỉnh workflow và agent" trong [docs/architecture.md](docs/architecture.md#tuỳ-chỉnh-workflow-và-agent). Thay đổi hành vi thì sửa đúng doc trong `docs/` cùng PR (luật viết docs ở [AGENTS.md](AGENTS.md#luật-viết-docs)); quyết định đổi thì cập nhật [docs/decisions/](docs/decisions/README.md).
+
+## Thêm slash command
+
+Tạo `.utracode/commands/<name>.md` (tên lệnh = tên tệp, `[a-z0-9-]`). Frontmatter: `description` (bắt buộc), `argumentHint` (bắt buộc, `""` được), `argumentDefault` và `title` (tuỳ chọn); thân tệp là prompt mẫu, `$ARGUMENTS` được thay bằng args. Chạy `npm run sync:agents` (sinh `shared/commands.generated.ts`; báo lỗi khi thiếu trường, tên sai hoặc trùng), thêm test nếu prompt có hợp đồng riêng, commit nguồn và tệp sinh cùng nhau. Cơ chế chạy lệnh: [docs/architecture.md](docs/architecture.md#slash-command).
 
 ## Nhánh, commit và PR
 

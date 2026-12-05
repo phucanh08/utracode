@@ -9,7 +9,7 @@ Plugin Paseo điều phối nhiều agent theo vai trò (Main → lead → membe
 | `index.server.ts`, `server/` | Công cụ (`create_worker`, `run_workflow`…), hook, Worker, runner workflow, lưu run |
 | `index.client.tsx`, `client/` | Màn Settings → Plugins → UtraCode (tab Workflows, Agents) |
 | `shared/` | Kiểu và hàm dùng chung client/server (profile, prompt, thư viện) |
-| `.utracode/agents/`, `.utracode/workflows/` | **Nguồn** agent và workflow đi kèm |
+| `.utracode/agents/`, `.utracode/workflows/`, `.utracode/commands/` | **Nguồn** agent, workflow và slash command đi kèm |
 | `scripts/sync-agents.mjs` | Sinh các `*.generated.ts` từ `.utracode/` |
 | `test/` | Test `node --test` |
 | `docs/` | Tài liệu bền vững (xem bảng chỉ mục) |

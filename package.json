@@ -13,7 +13,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.18.2",
+    "@getpaseo/plugin": "0.19.1",
     "@tanstack/react-query": "^5.90.11",
     "@types/node": "^26.6.11",
     "@types/react": "~19.2.0",
