@@ -58,15 +58,21 @@ const body = (mode, scope) => [
   '- Báo cáo bằng tiếng Việt như thường lệ: kết luận, tệp đã đổi, SHA, bằng chứng kiểm chứng, phần còn vướng.',
 ].join('\n');
 
-test('lệnh đi kèm: generated khớp tệp nguồn, đúng hai lệnh docs với prompt mong đợi', async () => {
-  assert.deepEqual(bundledCommands.map((c) => c.name), ['docs-init', 'docs-update']);
+test('lệnh đi kèm: generated khớp tệp nguồn, đúng ba lệnh docs với prompt mong đợi', async () => {
+  assert.deepEqual(bundledCommands.map((c) => c.name), ['docs-init', 'docs-migrate', 'docs-update']);
   for (const command of bundledCommands) {
     const source = await readFile(new URL(`../.utracode/commands/${command.name}.md`, import.meta.url), 'utf8');
     assert.deepEqual(parseCommandFile(`${command.name}.md`, source), command, `${command.name}.md lệch bản generated, chạy npm run sync:agents`);
   }
-  const [init, update] = bundledCommands;
+  const [init, migrate, update] = bundledCommands;
   assert.equal(init.title, 'Docs init');
   assert.equal(update.title, 'Docs update');
+  assert.equal(migrate.title, 'Docs migrate');
+  assert.match(migrate.description, /bộ khung AGENTS\.md/);
+  assert.match(migrate.template, /mode `migrate`/);
+  assert.match(migrate.template, /\[CẦN QUYẾT ĐỊNH\]/);
+  assert.match(renderCommandPrompt(migrate, ''), /Phạm vi\/ghi chú từ người dùng \(nguyên văn\): không nêu; mặc định toàn bộ docs hiện có của repo\./);
+  assert.match(renderCommandPrompt(migrate, 'docs/'), /nguyên văn\): docs\//);
   assert.equal(renderCommandPrompt(init, ''), body('init', 'không nêu; mặc định toàn bộ repo.'));
   assert.equal(renderCommandPrompt(init, '  chỉ docs/  '), body('init', 'chỉ docs/'));
   assert.equal(
