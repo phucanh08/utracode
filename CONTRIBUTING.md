@@ -39,6 +39,10 @@ Sau khi sửa, chạy `npm run sync:agents`, `npm test` và `npm run typecheck`.
 
 Tạo `.utracode/commands/<name>.md` (tên lệnh = tên tệp, `[a-z0-9-]`). Frontmatter: `description` (bắt buộc), `argumentHint` (bắt buộc, `""` được), `argumentDefault` và `title` (tuỳ chọn); thân tệp là prompt mẫu, `$ARGUMENTS` được thay bằng args. Chạy `npm run sync:agents` (sinh `shared/commands.generated.ts`; báo lỗi khi thiếu trường, tên sai hoặc trùng), thêm test nếu prompt có hợp đồng riêng, commit nguồn và tệp sinh cùng nhau. Cơ chế chạy lệnh: [docs/architecture.md](docs/architecture.md#slash-command).
 
+## Đóng gói release
+
+`npm run build:release` chạy `sync:agents` rồi build `index.server.ts` và `index.client.tsx` bằng esbuild (cùng phiên bản Paseo dùng) vào `dist/utracode/`, nén thành `dist/utracode.zip`. Đính kèm zip này và `scripts/install.sh` vào GitHub release. Không đóng gói bằng `bun build`: Paseo build lại entry sang CommonJS nên `import.meta.url` thành `undefined`, plugin load lỗi; script build tự chặn bundle còn `import.meta`.
+
 ## Nhánh, commit và PR
 
 Theo lịch sử repo (đây là quy ước đã thấy, chưa có quy định thành văn):
