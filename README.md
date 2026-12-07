@@ -11,9 +11,27 @@ Tài liệu chi tiết (mô hình Worker, workflow, provider/model, resume, lưu
 
 ## Cài đặt và dùng thử
 
-Repo này là một plugin Paseo (`id: utracode`, điểm vào `index.server.ts` và `index.client.tsx`). Quy trình cài plugin cục bộ vào Paseo **chưa được xác minh trong repo này**: hãy làm theo tài liệu của Paseo (skill `paseo-plugin` hoặc trang Plugins trong Paseo) và trỏ tới thư mục repo. Sau khi cài, mở **Settings → Plugins → UtraCode** để xem tab **Workflows** và **Agents**.
+**macOS**
 
-Việc nên làm sau khi cài: gọi `run_workflow` hoặc `create_worker` với workflow `utracode:<id>` (xem danh sách trong [docs/workflows.md](docs/workflows.md)).
+```sh
+curl -fsSL https://github.com/phucanh08/utracode/releases/latest/download/install.sh | sh
+```
+
+**Windows PowerShell**
+
+```powershell
+irm https://github.com/phucanh08/utracode/releases/latest/download/install.ps1 | iex
+```
+
+Sau khi cài, mở **Settings → Plugins → UtraCode** để xem các tab **Workflows** và **Agents**. Để dùng thử, gọi `run_workflow` hoặc `create_worker` với một workflow trong [danh sách workflow](docs/workflows.md).
+
+### Gỡ UtraCode trên macOS và Windows
+
+```sh
+paseo plugin remove utracode
+```
+
+Lệnh gỡ plugin khỏi Paseo. Thư mục bản build vẫn còn trên máy.
 
 ## Cấu trúc thư mục
 
