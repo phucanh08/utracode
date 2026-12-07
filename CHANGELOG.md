@@ -4,6 +4,11 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Repo chưa gắn 
 
 ## [Unreleased]
 
+### Fixed — `fix/release-build`
+
+- Release `v0.1.0` cài xong nhưng plugin không load (`The argument 'filename' must be ... Received undefined`): zip cũ build bằng bun, chứa `createRequire(import.meta.url)`. Thêm `npm run build:release` (esbuild, chặn bundle dùng `import.meta`) và build lại `utracode.zip`.
+- `install.sh` chạy lại được: bản do script cài thì gỡ rồi cài lại; plugin `utracode` cài từ nguồn khác (vd. repo) thì dừng và hướng dẫn gỡ thay vì báo lỗi trùng ID của Paseo.
+
 ### Added — `/docs-migrate`
 
 - Mode `migrate` của `update-documentation` và slash command `/docs-migrate`: chuyển docs repo cũ sang bộ khung AGENTS.md/CLAUDE.md/docs/decisions qua bảng ánh xạ cũ→mới; xoá hoặc gộp tệp cũ chỉ sau `[CẦN QUYẾT ĐỊNH]`.
