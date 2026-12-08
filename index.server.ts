@@ -10,6 +10,7 @@ import { buildForkContext } from "./server/fork-context.ts";
 import { modelSelection, type AgentModelDefaults } from "./shared/library.ts";
 import { createLibrary, registerLibraryRpc, type Library } from "./server/library/index.ts";
 import { createProjectMemory } from "./server/memory/index.ts";
+import { registerMemoryRpc } from "./server/memory/rpc.ts";
 import { guideBody, type Guide } from "./server/library/workflows.ts";
 import { clearPendingMessages, findMessageReceipts, notifyAgent, pendingMessageIds } from "./server/notify.ts";
 import { createWorkerModelResolver, enabledProviders, isModelLimitError } from "./server/worker-model.ts";
@@ -561,6 +562,7 @@ export default function contribute(server: PluginServerContext) {
   const resolveWorkerModel = createWorkerModelResolver({ disabledProviders: () => library.settings.disabledProviders() });
   const { restore, notifyParentWhenDone, runsForWorker } = createNotificationWatchers(controller.signal, resolveWorkerModel);
   registerLibraryRpc(server, library);
+  registerMemoryRpc(server, library.settings);
   const createWorkflowMaker = defineWorkflowMakerTool(notifyParentWhenDone, resolveWorkerModel, library);
   const createWorker = defineWorkerTool(notifyParentWhenDone, resolveWorkerModel, library);
   const readWorkflow = defineReadWorkflowTool(library);

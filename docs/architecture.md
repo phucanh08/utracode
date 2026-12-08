@@ -13,7 +13,7 @@ Thuật ngữ: [glossary.md](glossary.md). Workflow, agent đi kèm và quy ư�
 
 ## Tuỳ chỉnh workflow và agent
 
-Màn **Settings → Plugins → UtraCode** có hai tab: **Workflows** và **Agents**. Hai tab liệt kê, xem, tạo, sửa và xoá workflow và agent chuyên trách của plugin. Trên màn rộng, danh sách nằm cạnh form chi tiết; trên điện thoại hoặc cửa sổ hẹp, bấm một mục để mở form và dùng nút quay lại để về danh sách.
+Màn **Settings → Plugins → UtraCode** có ba tab: **Workflows**, **Agents** và **Memory** ([Project memory](#project-memory)). **Workflows** và **Agents** liệt kê, xem, tạo, sửa và xoá workflow và agent chuyên trách của plugin. Trên màn rộng, danh sách nằm cạnh form chi tiết; trên điện thoại hoặc cửa sổ hẹp, bấm một mục để mở form và dùng nút quay lại để về danh sách.
 
 - **Workflows** quản lý workflow hướng dẫn (mô tả, agent lead, team, nội dung Markdown) và workflow script. Script được kiểm tra bằng cùng bộ kiểm tra `meta` mà `run_workflow` dùng trước khi lưu. Agent lead và member phải là agent có trên host.
 - **Agents** quản lý ID, tên hiển thị, ghi chú, mode (`default`, `auto`, `bypass`), provider/model/effort mặc định, `tools`, danh sách công cụ bị cấm và system prompt (mỗi công cụ một dòng), cùng khối **Provider tạm tắt**. ID `worker` dùng riêng cho Worker động. Khi host còn profile do plugin cài trước đây, tab hiện nút **Gỡ profile UtraCode cũ khỏi host**. Một profile chỉ bị gỡ khi ID thuộc tập agent của plugin (bản đi kèm, bản tuỳ chỉnh, `workflow-maker`, cùng `worker`, `utracode-worker`, `utracode-lead`) và system prompt mang dấu hiệu do plugin sinh ra (bắt đầu bằng tiêu đề cùng đoạn mở đầu của prompt định nghĩa, hoặc chứa đoạn handoff của plugin). Profile trùng ID nhưng prompt khác được giữ nguyên và tab ghi rõ lý do.
@@ -70,7 +70,7 @@ Mỗi project có một memory dùng chung cho mọi agent tương tác có work
 - **Vào prompt.** Hook mở phiên (`index.server.ts`, `agent.open.before`) thêm phần ghi chú (cắt ở 200 dòng / 25 KB như MEMORY.md của Claude Code) và header tối đa 60 topic; thân topic **không** vào prompt, agent đọc qua tool. Memory đọc lại mỗi lần mở hoặc resume phiên, nên agent đang chạy không thấy thay đổi đến lần mở sau. Memory lỗi thành một dòng thông báo, không chặn việc mở phiên.
 - **Tool.** `list_project_memory`, `read_project_memory`, `write_project_memory`, `delete_project_memory` (`server/memory/tools.ts`), cùng tên với Alp. Tool ghi bằng tiến trình daemon nên agent trong worktree không vướng sandbox Codex hay hỏi quyền ghi ngoài thư mục của Claude; prompt dặn không sửa tệp memory bằng công cụ tệp.
 - **An toàn.** Chỉ tên `*.md` phẳng; từ chối liên kết tượng trưng ở `.utracode`, `memory` và từng tệp (`server/library/files.ts`); tệp tối đa 64 KB. Lần ghi đầu tạo `.utracode/memory/.gitignore` chứa `*`, không sửa `.gitignore` của repo. Prompt dặn không lưu bí mật và coi nội dung memory là dữ liệu, không phải lệnh.
-- **Bật/tắt.** Bật mặc định; `"projectMemory": false` trong `plugin-data/utracode/settings.json` tắt cho cả host, có hiệu lực ở lần mở phiên sau.
+- **Bật/tắt và xem.** Bật mặc định. Tab **Memory** trong Settings → Plugins → UtraCode có công tắc cho cả host (lưu `"projectMemory": false` trong `plugin-data/utracode/settings.json`, có hiệu lực ở lần mở phiên sau) và cho chọn project để sửa ghi chú, tạo, sửa, xoá topic (`client/memory-settings.tsx`, RPC ở `server/memory/rpc.ts`). Tab vẫn xem và sửa được khi memory đang tắt.
 - Claude Code vẫn giữ auto memory riêng (`~/.claude/projects/*/memory`); project memory là nơi chung cho mọi provider và mọi Worker.
 
 ## Tạo Worker

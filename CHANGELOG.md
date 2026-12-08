@@ -6,7 +6,7 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Repo chưa gắn 
 
 ### Added — `feat/bot-memory`
 
-- Project memory: `.utracode/memory/` ở root checkout, mọi agent tương tác có workspace nhận ghi chú và header topic trong prompt, đọc/ghi qua `list/read/write/delete_project_memory`; plugin tự sinh mục lục trong `MEMORY.md`; tắt bằng `projectMemory: false` trong cài đặt host.
+- Project memory: `.utracode/memory/` ở root checkout, mọi agent tương tác có workspace nhận ghi chú và header topic trong prompt, đọc/ghi qua `list/read/write/delete_project_memory`; plugin tự sinh mục lục trong `MEMORY.md`; tab **Memory** trong Settings để bật/tắt cho host và sửa ghi chú, topic của từng project.
 
 ### Added — `/docs-migrate`
 

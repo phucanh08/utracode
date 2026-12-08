@@ -235,3 +235,30 @@ test('settings: toggle project memory mặc định bật, ghi khoá này không
   await settings.saveDisabledProviders([]);
   assert.equal(await settings.projectMemoryEnabled(), false);
 });
+
+test('RPC tab Memory: đọc/ghi/xoá theo workspace, toggle host, xem được cả khi tắt', async () => {
+  const { registerMemoryRpc } = await import('../server/memory/rpc.ts');
+  const { createSettings } = await import('../server/library/settings.ts');
+  const handlers = new Map();
+  const settings = createSettings(await mkdtemp(join(tmpdir(), 'utracode-settings-')));
+  registerMemoryRpc({ handle: (rpc, handler) => handlers.set(rpc.name, handler) }, settings);
+  const location = await project();
+  const context = { paseo: fakePaseo({ ws: location.root }) };
+  const call = (name, input) => handlers.get(name)(input, context);
+
+  assert.deepEqual(await call('memory.settings.save', { enabled: false }), { enabled: false });
+  assert.deepEqual(await call('memory.settings.get', {}), { enabled: false });
+  assert.deepEqual(await call('memory.list', { workspaceId: 'ws' }), { dir: memoryDir(location), notes: null, topics: [] });
+  await call('memory.topic.save', { workspaceId: 'ws', topic: { file: 'a.md', name: 'A', description: 'mô tả', metadata: { type: 'rule' }, body: 'thân' } });
+  await call('memory.notes.save', { workspaceId: 'ws', notes: 'Ghi chú' });
+  const listed = await call('memory.list', { workspaceId: 'ws' });
+  assert.equal(listed.notes, 'Ghi chú');
+  assert.deepEqual(listed.topics, [{ file: 'a.md', status: 'ok', name: 'A', description: 'mô tả', metadata: { type: 'rule' } }]);
+  assert.deepEqual(await call('memory.read', { workspaceId: 'ws', file: 'a.md' }), {
+    status: 'ok', file: 'a.md', name: 'A', description: 'mô tả', metadata: { type: 'rule' }, body: 'thân\n',
+  });
+  await assert.rejects(call('memory.read', { workspaceId: 'ws', file: 'MEMORY.md' }), /mục lục/);
+  assert.deepEqual(await call('memory.topic.delete', { workspaceId: 'ws', file: 'a.md' }), { deleted: true });
+  assert.deepEqual((await call('memory.list', { workspaceId: 'ws' })).topics, []);
+  await assert.rejects(call('memory.list', { workspaceId: 'missing' }), /Không tìm thấy project/);
+});

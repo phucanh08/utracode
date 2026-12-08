@@ -240,3 +240,14 @@ export async function deleteTopic(location: MemoryLocation, file: string) {
     await rebuildIndex(location);
   });
 }
+
+// Phần ghi chú đầy đủ của MEMORY.md (không cắt như trong prompt), dùng cho màn Settings.
+export async function readMemoryNotes(location: MemoryLocation) {
+  const text = await readText(location, memoryIndexFile);
+  return text === undefined ? null : splitIndex(text);
+}
+
+export async function readTopic(location: MemoryLocation, file: string): Promise<TopicDocument> {
+  if (file === memoryIndexFile) throw new MemoryError(`${memoryIndexFile} là mục lục, không phải topic.`);
+  return parseTopic(await readMemoryFile(location, file));
+}
