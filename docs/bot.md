@@ -13,7 +13,7 @@ Bot là trợ lý cá nhân của một host: một agent sống ngoài mọi pr
 
 ## Màn Bot
 
-Dòng **Bot** ở đầu sidebar (`addSidebarHeaderItem`) mở màn `bot` (`client/bot-screen.tsx`), kèm số agent đang chờ người dùng.
+Dòng **Bot** ở đầu sidebar (`addSidebarHeaderItem`) mở thẳng chat với Bot, như bấm một session trong workspace. Dòng sidebar của plugin không được cấp `navigation` (chỉ màn plugin có), nên bấm dòng mở màn `bot` (`client/bot-screen.tsx`) kèm một cờ dùng một lần; màn thấy cờ thì gọi `bot.open` rồi `navigation.openAgent`, nên nút Back quay về trang Bot chứ không bị kéo lại vào chat. Nút nhỏ cuối dòng (số agent đang chờ, hoặc `⋯`) mở trang Bot.
 
 - **Chat với Bot**: gọi `bot.open` rồi mở agent bằng `navigation.openAgent`. Các gợi ý **Thử nhắn** gọi `bot.open` kèm `prompt`: câu gợi ý được gửi cho Bot như tin nhắn của người dùng. Client không có `navigation` thì báo lỗi kèm đường dẫn thư mục.
 - **Bắt đầu lại**: `bot.clear` archive mọi Bot đang sống; memory giữ nguyên, lần chat sau tạo agent mới đọc lại memory. Thay cho `/clear` của Alp vì plugin không chặn được lệnh trong composer của agent.

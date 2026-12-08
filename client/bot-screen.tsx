@@ -2,7 +2,7 @@ import { type PluginIconProps } from "@getpaseo/plugin";
 import { type PluginScreenProps, type PluginSidebarItemProps, useRpc } from "@getpaseo/plugin/client";
 import { SettingsSection, SidebarRow, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { botProfile, botStatusRpc, clearBotRpc, openBotRpc, saveBotProfileRpc, type BotRow } from "../shared/bot";
 import { Busy, Button, ConfirmModal, errorText, Field, Notice, type Theme } from "./library-ui";
@@ -24,6 +24,17 @@ function emojiIcon(icon: string) {
   };
 }
 
+// Dòng sidebar không có `navigation` (Paseo chỉ cấp cho màn plugin), nên bấm dòng Bot mở màn Bot kèm cờ này;
+// màn Bot thấy cờ thì mở ngay chat của Bot. Cờ dùng một lần để nút Back không bị kéo lại vào chat.
+let chatRequestedAt = 0;
+const chatRequestTtlMs = 10_000;
+
+function takeChatRequest() {
+  const requested = chatRequestedAt > 0 && Date.now() - chatRequestedAt < chatRequestTtlMs;
+  chatRequestedAt = 0;
+  return requested;
+}
+
 export function BotSidebarItem({ theme, openScreen, currentScreen }: PluginSidebarItemProps) {
   const status = useBotStatus(15_000);
   const profile = status.data?.profile;
@@ -34,8 +45,21 @@ export function BotSidebarItem({ theme, openScreen, currentScreen }: PluginSideb
       icon={icon}
       label={profile?.name || "Bot"}
       active={currentScreen?.screenId === "bot"}
-      onPress={() => openScreen({ screenId: "bot" })}
-      trailing={waiting ? <Text style={{ color: theme.colors.statusDanger, fontSize: 12, fontWeight: "600" }}>{String(waiting)}</Text> : undefined}
+      onPress={() => {
+        chatRequestedAt = Date.now();
+        openScreen({ screenId: "bot" });
+      }}
+      trailing={(
+        <Pressable
+          accessibilityRole="button" accessibilityLabel={waiting ? `Trang Bot, ${waiting} agent đang chờ bạn` : "Trang Bot"}
+          hitSlop={8} onPress={() => openScreen({ screenId: "bot" })}
+          style={{ minWidth: 24, minHeight: 24, alignItems: "center", justifyContent: "center" }}
+        >
+          <Text style={{ color: waiting ? theme.colors.statusDanger : theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
+            {waiting ? String(waiting) : "⋯"}
+          </Text>
+        </Pressable>
+      )}
     />
   );
 }
@@ -105,6 +129,9 @@ export function BotScreen({ theme, navigation, host }: PluginScreenProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const openAgent = navigation ? (agentId: string) => navigation.openAgent({ agentId }) : undefined;
+  // Đến từ dòng Bot trên sidebar: mở thẳng chat, như bấm một session trong workspace.
+  const [autoChat] = useState(() => Boolean(navigation) && takeChatRequest());
+  const autoStarted = useRef(false);
   const open = useMutation({
     mutationFn: (prompt?: string) => openBot(prompt ? { prompt } : {}),
     onSuccess: async ({ agentId }) => {
@@ -121,6 +148,14 @@ export function BotScreen({ theme, navigation, host }: PluginScreenProps) {
       toast.show(archived ? "Đã bắt đầu lại. Memory vẫn giữ." : "Không có cuộc trò chuyện nào để xoá.", { variant: "success" });
     },
   });
+
+  useEffect(() => {
+    if (!autoChat || autoStarted.current) return;
+    autoStarted.current = true;
+    open.mutate(undefined);
+  }, [autoChat, open]);
+
+  if (autoChat && !open.isError) return <Busy theme={theme} label="Đang mở chat với Bot…" />;
 
   if (status.error) {
     return (
