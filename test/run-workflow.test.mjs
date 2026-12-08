@@ -3944,3 +3944,32 @@ test('runner: every null of overlapping and nested groups has its own record, wi
   assert.equal(nulls.many, 120);
   assert.equal(nulls.status, 'partial');
 });
+
+test('create_worker với workspaceId: chỉ Bot, tạo Worker ở workspace đích và đọc lớp repo ở đó', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const botRoot = await mkdtemp(join(tmpdir(), 'utracode-bot-'));
+  const target = await mkdtemp(join(tmpdir(), 'utracode-target-'));
+  t.after(() => Promise.all([rm(botRoot, { recursive: true, force: true }), rm(target, { recursive: true, force: true })]));
+  // Agent chỉ có trong repo đích: chứng minh lớp repo đọc theo thư mục workspace đích, không theo Bot.
+  await mkdir(join(target, '.utracode', 'agents', 'repo-only'), { recursive: true });
+  await writeFile(join(target, '.utracode', 'agents', 'repo-only', 'AGENT.md'), (await readFile(join('.utracode', 'agents', 'explorer', 'AGENT.md'), 'utf8')).replace(/^name: .*$/m, 'name: "repo-only"'));
+  const original = fake.paseo.workspaces.ref;
+  fake.paseo.workspaces.ref = (id) => id === 'bot-workspace'
+    ? { async refresh() { return { projectRootPath: botRoot, workspaceDirectory: botRoot }; } }
+    : { ...original(id), async refresh() { return { workspaceDirectory: target, projectRootPath: target }; } };
+  const bot = fake.register({ id: 'bot', cwd: botRoot, workspaceId: 'bot-workspace', status: 'idle', metadata: { 'utracode.bot': true } });
+  const input = { title: 'Việc', task: 'Làm việc.', agent: 'repo-only', workspaceId, ...codexSelection };
+
+  const created = await execute(hooks, fake, bot.agent, 'create_worker', input);
+  assert.ok(!created.isError, created.text);
+  assert.equal(fake.children.length, 1);
+  assert.equal(fake.children[0].request.parent, 'bot');
+
+  const main = fake.register({ id: 'main2', cwd: botRoot, workspaceId: 'bot-workspace', status: 'idle', metadata: {} });
+  assert.match((await execute(hooks, fake, main.agent, 'create_worker', input)).text, /Chỉ Bot/);
+  const child = { ...bot.agent, id: 'nested', parentAgentId: 'bot' };
+  assert.match((await execute(hooks, fake, child, 'create_worker', input)).text, /Chỉ Bot/);
+  assert.match((await execute(hooks, fake, bot.agent, 'create_worker', { ...input, fork: true, agent: undefined })).text, /fork không dùng kèm workspaceId/);
+  assert.equal(fake.children.length, 1);
+});

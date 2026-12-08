@@ -2,6 +2,10 @@ import { disabledProviders as disabledProvidersSchema, knownProviders } from "..
 import { readContained, writeContained } from "./files.ts";
 
 const fileName = "settings.json";
+const maxBotName = 40;
+const maxBotIcon = 16;
+
+export type BotProfile = { name: string; icon: string };
 
 // Cài đặt toàn host của plugin, lưu cạnh workflows/ và agents/ trong plugin-data/utracode/.
 export function createSettings(dataDir: string) {
@@ -42,7 +46,24 @@ export function createSettings(dataDir: string) {
     return enabled;
   }
 
-  return { disabledProviders, saveDisabledProviders, projectMemoryEnabled, saveProjectMemoryEnabled, knownProviders };
+  // Tên và icon (emoji) của Bot; tên rỗng nghĩa là chưa onboarding.
+  async function botProfile(): Promise<BotProfile> {
+    const value = (await read()).bot as Partial<BotProfile> | undefined;
+    return {
+      name: typeof value?.name === "string" ? value.name.trim().slice(0, maxBotName) : "",
+      icon: typeof value?.icon === "string" ? value.icon.trim().slice(0, maxBotIcon) : "",
+    };
+  }
+
+  async function saveBotProfile(profile: BotProfile) {
+    const next = { name: profile.name.trim().slice(0, maxBotName), icon: profile.icon.trim().slice(0, maxBotIcon) };
+    await save({ bot: next });
+    return next;
+  }
+
+  return {
+    disabledProviders, saveDisabledProviders, projectMemoryEnabled, saveProjectMemoryEnabled, botProfile, saveBotProfile, knownProviders,
+  };
 }
 
 export type Settings = ReturnType<typeof createSettings>;

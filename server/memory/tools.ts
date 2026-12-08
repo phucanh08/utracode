@@ -8,7 +8,7 @@ import {
 } from "./store.ts";
 
 // Vị trí memory của agent gọi tool; null khi agent không thuộc project nào hoặc memory đang tắt.
-export type ResolveMemoryLocation = (agent: Pick<PluginHookAgent, "workspaceId" | "metadata">, paseo: PaseoApi) => Promise<MemoryLocation | null>;
+export type ResolveMemoryLocation = (agent: Pick<PluginHookAgent, "workspaceId" | "metadata" | "parentAgentId">, paseo: PaseoApi) => Promise<MemoryLocation | null>;
 
 const metadataHeader = /^﻿?---[ \t]*\r?\n/;
 

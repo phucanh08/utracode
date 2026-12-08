@@ -11,6 +11,7 @@ import { modelSelection, type AgentModelDefaults } from "./shared/library.ts";
 import { createLibrary, registerLibraryRpc, type Library } from "./server/library/index.ts";
 import { createProjectMemory } from "./server/memory/index.ts";
 import { registerMemoryRpc } from "./server/memory/rpc.ts";
+import { botInstructions, botMemoryFraming, isBotAgent, parentLabel, registerBotRpc } from "./server/bot/index.ts";
 import { guideBody, type Guide } from "./server/library/workflows.ts";
 import { clearPendingMessages, findMessageReceipts, notifyAgent, pendingMessageIds } from "./server/notify.ts";
 import { createWorkerModelResolver, enabledProviders, isModelLimitError } from "./server/worker-model.ts";
@@ -455,9 +456,11 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
       .describe("Cho Worker con thừa kế context gần nhất của agent gọi. Mặc định kế thừa provider/model/effort của agent gọi, có thể ghi đè sang provider khác. Không dùng kèm agent hoặc workflow."),
     allowSubWorkers: z.boolean().optional()
       .describe("Mặc định true. Đặt false thì Worker con này và mọi con cháu không có công cụ create_worker (harness chặn, không chỉ nhắc trong brief)."),
+    workspaceId: z.string().trim().min(1).optional()
+      .describe("Chỉ Bot: workspace đích trên host này (từ list_workspaces hoặc create_workspace). Bỏ trống = workspace hiện tại."),
     ...modelInput,
   }),
-  async execute({ title, task, workflow, agent: explicitAgent, fork, allowSubWorkers, provider, model, effort }, { agent, paseo, signal }) {
+  async execute({ title, task, workflow, agent: explicitAgent, fork, allowSubWorkers, workspaceId, provider, model, effort }, { agent, paseo, signal }) {
     if (agent.metadata[workflowMakerKey] === true) {
       return { isError: true, text: "WorkFlow Maker không giao việc cho Worker." };
     }
@@ -476,13 +479,28 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
       return { isError: true, text: "Cần có workspace để tạo Worker." };
     }
     if (signal.aborted) return { isError: true, text: "Yêu cầu đã bị hủy." };
-    const handoff = await attachWorkflow(task, workflow, agent.cwd, library);
+    // Bot giao việc vào workspace của project khác trên cùng host; lớp repo đọc theo thư mục workspace đích.
+    let targetWorkspaceId = agent.workspaceId;
+    let cwd = agent.cwd;
+    if (workspaceId !== undefined && workspaceId !== agent.workspaceId) {
+      if (!isBotAgent(agent.metadata, agent.parentAgentId)) {
+        return { isError: true, text: "Chỉ Bot được giao việc sang workspace khác. Main và Worker giao trong workspace hiện tại." };
+      }
+      if (fork) return { isError: true, text: "fork không dùng kèm workspaceId." };
+      const target = await paseo.workspaces.ref(workspaceId).refresh().catch(() => null);
+      if (!target?.workspaceDirectory) {
+        return { isError: true, text: `Không tìm thấy workspace "${workspaceId}" trên host này. Workspace ở host khác: dùng create_workspace và create_agent với serverId.` };
+      }
+      targetWorkspaceId = workspaceId;
+      cwd = target.workspaceDirectory;
+    }
+    const handoff = await attachWorkflow(task, workflow, cwd, library);
     if (handoff.error !== undefined) return { isError: true, text: handoff.error };
 
     const agentId = explicitAgent ?? handoff.agentId;
     let profile;
     try {
-      profile = agentId === undefined ? undefined : await library.agents.resolve(agentId, agent.cwd);
+      profile = agentId === undefined ? undefined : await library.agents.resolve(agentId, cwd);
     } catch (error) {
       return { isError: true, text: `Không nạp được agent "${agentId}". ${(error as Error).message}` };
     }
@@ -518,7 +536,7 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
     let systemPrompt = workerSystemPrompt(profile ?? worker);
     if (profile) {
       try {
-        systemPrompt = withReferenceList(systemPrompt, profile.id, (await library.agents.references(profile.id, agent.cwd))?.files ?? []);
+        systemPrompt = withReferenceList(systemPrompt, profile.id, (await library.agents.references(profile.id, cwd))?.files ?? []);
       } catch (error) {
         return { isError: true, text: `Không đọc được references của agent "${profile.id}". ${(error as Error).message}` };
       }
@@ -538,7 +556,7 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
     }
     if (signal.aborted) return { isError: true, text: "Yêu cầu đã bị hủy." };
     const notification = notificationFor(agent.id, `Worker "${title}"`, launch, profile?.mode);
-    const child = await paseo.workspaces.ref(agent.workspaceId).agents.create({
+    const child = await paseo.workspaces.ref(targetWorkspaceId).agents.create({
       parent: agent.id,
       title: label,
       background: false,
@@ -558,11 +576,15 @@ export default function contribute(server: PluginServerContext) {
   const controller = new AbortController();
   setMaxListeners(0, controller.signal);
   const library = createLibrary();
-  const projectMemory = createProjectMemory({ settings: library.settings });
+  const projectMemory = createProjectMemory({
+    settings: library.settings,
+    framing: ({ metadata, parent }) => (isBotAgent(metadata, parent) ? botMemoryFraming : undefined),
+  });
   const resolveWorkerModel = createWorkerModelResolver({ disabledProviders: () => library.settings.disabledProviders() });
   const { restore, notifyParentWhenDone, runsForWorker } = createNotificationWatchers(controller.signal, resolveWorkerModel);
   registerLibraryRpc(server, library);
   registerMemoryRpc(server, library.settings);
+  registerBotRpc(server, { dataDir: library.dataDir, settings: library.settings });
   const createWorkflowMaker = defineWorkflowMakerTool(notifyParentWhenDone, resolveWorkerModel, library);
   const createWorker = defineWorkerTool(notifyParentWhenDone, resolveWorkerModel, library);
   const readWorkflow = defineReadWorkflowTool(library);
@@ -635,13 +657,17 @@ export default function contribute(server: PluginServerContext) {
     restore(paseo);
     if (request.purpose !== "interactive") return;
     const result = await tierLaunch(request);
-    // Project memory cho mọi agent tương tác có workspace (Main, Worker, WorkFlow Maker, bước workflow).
+    // Bot là một Main đặc biệt: thêm vai trò Bot sau hướng dẫn Main.
+    const bot = isBotAgent(request.metadata, request.labels?.[parentLabel])
+      ? botInstructions(await library.settings.botProfile())
+      : undefined;
+    // Project memory cho mọi agent tương tác có workspace (Main, Worker, WorkFlow Maker, bước workflow); Bot nhận Bot memory.
     const memory = await projectMemory.launch(request, paseo);
-    if (!memory) return result;
+    if (!memory && !bot) return result;
     return {
       ...result,
-      tools: [...result.tools, ...memory.tools],
-      appendSystemPrompt: [...(result.appendSystemPrompt ?? []), memory.prompt],
+      tools: [...result.tools, ...(memory?.tools ?? [])],
+      appendSystemPrompt: [...(result.appendSystemPrompt ?? []), ...(bot ? [bot] : []), ...(memory ? [memory.prompt] : [])],
     };
   });
 
