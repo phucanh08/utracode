@@ -39,6 +39,10 @@ Sau khi sửa, chạy `npm run sync:agents`, `npm test` và `npm run typecheck`.
 
 Tạo `.utracode/commands/<name>.md` (tên lệnh = tên tệp, `[a-z0-9-]`). Frontmatter: `description` (bắt buộc), `argumentHint` (bắt buộc, `""` được), `argumentDefault` và `title` (tuỳ chọn); thân tệp là prompt mẫu, `$ARGUMENTS` được thay bằng args. Chạy `npm run sync:agents` (sinh `shared/commands.generated.ts`; báo lỗi khi thiếu trường, tên sai hoặc trùng), thêm test nếu prompt có hợp đồng riêng, commit nguồn và tệp sinh cùng nhau. Cơ chế chạy lệnh: [docs/architecture.md](docs/architecture.md#slash-command).
 
+## Build bản phát hành
+
+`scripts/build-release.sh` (cần `bun`) chạy `sync:agents`, bundle `index.server.ts` và `index.client.tsx` vào `dist/utracode/` rồi nén `dist/utracode.zip`, đúng định dạng `scripts/install.sh` tải về. Module Paseo cấp sẵn (`@getpaseo/plugin/server`, `@getpaseo/plugin/client*`, `zod` phía server, React, React Native, React Query) để ngoài bundle. Bộ nạp plugin của Paseo 0.19.x không có `import.meta.url`, nên script thay `createRequire(import.meta.url)` mà Bun chèn bằng import ESM và dừng nếu bundle cần module khác `process`, `buffer`. Cài bản build cục bộ: `paseo plugin install <thư mục>/utracode`, cập nhật sau đó bằng `paseo plugin reload utracode`.
+
 ## Nhánh, commit và PR
 
 Theo lịch sử repo (đây là quy ước đã thấy, chưa có quy định thành văn):
