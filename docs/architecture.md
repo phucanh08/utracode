@@ -75,7 +75,7 @@ Mỗi project có một memory dùng chung cho mọi agent tương tác có work
 
 ## Tạo Worker
 
-Gọi `create_worker` với `title` và `task`; có thể thêm `workflow`, `agent`, `fork`, `allowSubWorkers` và `provider`, `model`, `effort`. `allowSubWorkers: false` (mặc định `true`, giữ hành vi cũ) làm harness không cấp công cụ `create_worker` cho Worker con và mọi con cháu (metadata `utracode.noSubWorkers`), và `execute` từ chối nếu vẫn bị gọi; đây là cơ chế chặn thật, không chỉ lời dặn trong brief. Vai trò chọn theo `agent`, rồi trường `agent` của workflow, và cung cấp hướng dẫn, mode, giới hạn công cụ và model mặc định. Mode `auto` ứng với `auto-review` trên Codex và `auto` trên Claude. Tiêu đề Worker động hiển thị model đã chọn.
+Gọi `create_worker` với `title` và `task`; có thể thêm `workflow`, `agent`, `fork`, `allowSubWorkers` và `provider`, `model`, `effort`. `allowSubWorkers: false` (mặc định `true`, giữ hành vi cũ) làm harness không cấp công cụ `create_worker` cho Worker con và mọi con cháu (metadata `utracode.noSubWorkers`), và `execute` từ chối nếu vẫn bị gọi; đây là cơ chế chặn thật, không chỉ lời dặn trong brief. Vai trò chọn theo `agent`, rồi trường `agent` của workflow, và cung cấp hướng dẫn, mode, giới hạn công cụ và model mặc định. Mode `auto` ứng với `auto-review` trên Codex và `auto` trên Claude. Tiêu đề Worker động hiển thị model đã chọn. `workspaceId` chỉ dành cho [Bot](bot.md): tạo Worker ở workspace khác trên cùng host, đọc lớp repo (`.utracode/`) theo thư mục workspace đích; Main và Worker gọi kèm `workspaceId` khác workspace của mình bị từ chối, `fork` không dùng kèm.
 
 ### Provider, model và effort
 

@@ -6,6 +6,8 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Repo chưa gắn 
 
 ### Added — `feat/bot-memory`
 
+- Bot: dòng **Bot** trên sidebar mở màn Bot (onboarding tên/emoji, chat, bắt đầu lại giữ memory, danh sách Cần bạn và Worker của Bot); Bot là Main đặc biệt có Bot memory riêng và chỉ duyệt sẵn tool đọc của Paseo.
+- `create_worker` nhận `workspaceId` (chỉ Bot) để giao việc cho Worker UtraCode ở project khác trên cùng host.
 - Project memory: `.utracode/memory/` ở root checkout, mọi agent tương tác có workspace nhận ghi chú và header topic trong prompt, đọc/ghi qua `list/read/write/delete_project_memory`; plugin tự sinh mục lục trong `MEMORY.md`; tab **Memory** trong Settings để bật/tắt cho host và sửa ghi chú, topic của từng project.
 
 ### Added — `/docs-migrate`

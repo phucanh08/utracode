@@ -44,6 +44,7 @@ Cả `npm test` và `npm run typecheck` phải pass trước khi mở PR.
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Thiết lập, tệp sinh, thêm agent/workflow, quy ước nhánh và commit |
 | [CHANGELOG.md](CHANGELOG.md) | Thay đổi theo PR đã merge |
 | [docs/architecture.md](docs/architecture.md) | Mô hình Worker/tầng, thứ tự nạp repo→host→đi kèm, Settings, `create_worker`, provider/model, `tools`, fork, lưu run, resume |
+| [docs/bot.md](docs/bot.md) | Bot: màn và sidebar, identity, Bot memory, giao việc sang project khác, giới hạn thật và lời dặn |
 | [docs/workflows.md](docs/workflows.md) | Danh sách workflow và script, quy ước brief/handoff/commit, API script, chi tiết từng script |
 | [docs/glossary.md](docs/glossary.md) | Định nghĩa Main, Worker, tầng, lead/team, run, writer lease, `[CẦN QUYẾT ĐỊNH]`… |
 | [docs/decisions/README.md](docs/decisions/README.md) | Bảng ADR: mỗi quyết định còn hiệu lực, lý do và hệ quả |
