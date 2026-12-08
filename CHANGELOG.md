@@ -1,11 +1,12 @@
 # Changelog
 
-Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Repo chưa gắn tag hay phát hành phiên bản (`package.json` ở `0.0.0`), nên các thay đổi gom theo pull request đã merge vào `main`. Nội dung tóm từ `git log`.
+Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Bản phát hành là GitHub release theo tag (`v0.1.0` ở `f61d90b`, `v0.2.0` ở nhánh `feat/bot-memory`); `package.json` vẫn ở `0.0.0`. Các thay đổi gom theo pull request đã merge vào `main`. Nội dung tóm từ `git log`.
 
 ## [Unreleased]
 
-### Added — `feat/bot-memory`
+### Added — `feat/bot-memory` (release `v0.2.0`, 2026-12-08)
 
+- `scripts/build-release.sh` đóng gói `dist/utracode.zip`; `scripts/install.sh` và `scripts/install.ps1` (trước chỉ có trên release) nay nằm trong repo.
 - Bot: dòng **Bot** trên sidebar mở màn Bot (onboarding tên/emoji, chat, bắt đầu lại giữ memory, danh sách Cần bạn và Worker của Bot); Bot là Main đặc biệt có Bot memory riêng và chỉ duyệt sẵn tool đọc của Paseo.
 - `create_worker` nhận `workspaceId` (chỉ Bot) để giao việc cho Worker UtraCode ở project khác trên cùng host.
 - Project memory: `.utracode/memory/` ở root checkout, mọi agent tương tác có workspace nhận ghi chú và header topic trong prompt, đọc/ghi qua `list/read/write/delete_project_memory`; plugin tự sinh mục lục trong `MEMORY.md`; tab **Memory** trong Settings để bật/tắt cho host và sửa ghi chú, topic của từng project.

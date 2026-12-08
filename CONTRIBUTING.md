@@ -41,7 +41,7 @@ Tạo `.utracode/commands/<name>.md` (tên lệnh = tên tệp, `[a-z0-9-]`). Fr
 
 ## Build bản phát hành
 
-`scripts/build-release.sh` (cần `bun`) chạy `sync:agents`, bundle `index.server.ts` và `index.client.tsx` vào `dist/utracode/` rồi nén `dist/utracode.zip`, đúng định dạng `scripts/install.sh` tải về. Module Paseo cấp sẵn (`@getpaseo/plugin/server`, `@getpaseo/plugin/client*`, `zod` phía server, React, React Native, React Query) để ngoài bundle. Bộ nạp plugin của Paseo 0.19.x không có `import.meta.url`, nên script thay `createRequire(import.meta.url)` mà Bun chèn bằng import ESM và dừng nếu bundle cần module khác `process`, `buffer`. Cài bản build cục bộ: `paseo plugin install <thư mục>/utracode`, cập nhật sau đó bằng `paseo plugin reload utracode`.
+`scripts/build-release.sh` (cần `bun`) chạy `sync:agents`, bundle `index.server.ts` và `index.client.tsx` vào `dist/utracode/` rồi nén `dist/utracode.zip`, đúng định dạng `scripts/install.sh` tải về. Module Paseo cấp sẵn (`@getpaseo/plugin/server`, `@getpaseo/plugin/client*`, `zod` phía server, React, React Native, React Query) để ngoài bundle. Bộ nạp plugin của Paseo 0.19.x không có `import.meta.url`, nên script thay `createRequire(import.meta.url)` mà Bun chèn bằng import ESM và dừng nếu bundle cần module khác `process`, `buffer`. Cài bản build cục bộ: `paseo plugin install <thư mục>/utracode`, cập nhật sau đó bằng `paseo plugin reload utracode`. Phát hành: đổi phiên bản ghi cứng trong `scripts/install.sh` và `scripts/install.ps1` (giữ `install.ps1` chỉ ASCII vì PowerShell 5.1 đọc asset theo ISO-8859-1), rồi tạo GitHub release theo tag đó với ba asset `utracode.zip`, `install.sh`, `install.ps1`.
 
 ## Nhánh, commit và PR
 
