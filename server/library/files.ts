@@ -73,12 +73,12 @@ export async function readContained(root: string, segments: string[], limit = ma
   }
 }
 
-export async function listContained(root: string, segments: string[]): Promise<Dirent[]> {
+export async function listContained(root: string, segments: string[], limit = maxEntries): Promise<Dirent[]> {
   const real = await realContained(root, containedPath(root, ...segments));
   if (!real) return [];
   try {
     const entries = await readdir(real, { withFileTypes: true });
-    return entries.sort((a, b) => a.name.localeCompare(b.name)).slice(0, maxEntries);
+    return entries.sort((a, b) => a.name.localeCompare(b.name)).slice(0, limit);
   } catch (error) {
     if (hasCode(error, "ENOENT", "ENOTDIR")) return [];
     throw error;

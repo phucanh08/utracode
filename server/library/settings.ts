@@ -4,6 +4,7 @@ import { readContained, writeContained } from "./files.ts";
 const fileName = "settings.json";
 const maxBotName = 40;
 const maxBotIcon = 16;
+const maxBotAgents = 100;
 
 export type BotProfile = { name: string; icon: string };
 
@@ -20,9 +21,15 @@ export function createSettings(dataDir: string) {
     }
   }
 
-  // Ghi một khoá, giữ nguyên các khoá khác.
-  async function save(patch: Record<string, unknown>) {
-    await writeContained(dataDir, [fileName], JSON.stringify({ ...await read(), ...patch }, null, 2) + "\n", true);
+  // Ghi một khoá, giữ nguyên các khoá khác. Tuần tự hoá đọc–gộp–ghi để hai lượt lưu đồng thời không làm mất khoá của nhau.
+  let queue: Promise<unknown> = Promise.resolve();
+  function save(patch: Record<string, unknown>) {
+    const run = async () => {
+      await writeContained(dataDir, [fileName], JSON.stringify({ ...await read(), ...patch }, null, 2) + "\n", true);
+    };
+    const next = queue.then(run, run);
+    queue = next.catch(() => {});
+    return next;
   }
 
   async function disabledProviders(): Promise<string[]> {
@@ -61,8 +68,27 @@ export function createSettings(dataDir: string) {
     return next;
   }
 
+  // ID các agent Bot do bot.open tạo: nguồn nhận dạng Bot duy nhất (metadata do client đặt được nên không đủ).
+  async function botAgentIds(): Promise<string[]> {
+    const value = (await read()).botAgents;
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+  }
+
+  // Giữ 100 ID gần nhất: đủ để "Worker của Bot" theo được các Bot đã bắt đầu lại.
+  function addBotAgentId(id: string) {
+    let added: string[] = [];
+    const run = async () => {
+      added = [...(await botAgentIds()).filter((entry) => entry !== id), id].slice(-maxBotAgents);
+      await writeContained(dataDir, [fileName], JSON.stringify({ ...await read(), botAgents: added }, null, 2) + "\n", true);
+    };
+    const next = queue.then(run, run);
+    queue = next.catch(() => {});
+    return next.then(() => added);
+  }
+
   return {
-    disabledProviders, saveDisabledProviders, projectMemoryEnabled, saveProjectMemoryEnabled, botProfile, saveBotProfile, knownProviders,
+    disabledProviders, saveDisabledProviders, projectMemoryEnabled, saveProjectMemoryEnabled, botProfile, saveBotProfile,
+    botAgentIds, addBotAgentId, knownProviders,
   };
 }
 

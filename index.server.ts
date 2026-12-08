@@ -11,7 +11,7 @@ import { modelSelection, type AgentModelDefaults } from "./shared/library.ts";
 import { createLibrary, registerLibraryRpc, type Library } from "./server/library/index.ts";
 import { createProjectMemory } from "./server/memory/index.ts";
 import { registerMemoryRpc } from "./server/memory/rpc.ts";
-import { botInstructions, botMemoryFraming, isBotAgent, parentLabel, registerBotRpc } from "./server/bot/index.ts";
+import { botDir, botInstructions, botMemoryFraming, createBotIdentity, parentLabel, registerBotRpc } from "./server/bot/index.ts";
 import { guideBody, type Guide } from "./server/library/workflows.ts";
 import { clearPendingMessages, findMessageReceipts, notifyAgent, pendingMessageIds } from "./server/notify.ts";
 import { createWorkerModelResolver, enabledProviders, isModelLimitError } from "./server/worker-model.ts";
@@ -483,7 +483,7 @@ const defineWorkerTool = (watch: NotificationWatcher, resolveWorkerModel: Return
     let targetWorkspaceId = agent.workspaceId;
     let cwd = agent.cwd;
     if (workspaceId !== undefined && workspaceId !== agent.workspaceId) {
-      if (!isBotAgent(agent.metadata, agent.parentAgentId)) {
+      if (!await createBotIdentity(library.settings).isBot(agent.id, agent.parentAgentId)) {
         return { isError: true, text: "Chỉ Bot được giao việc sang workspace khác. Main và Worker giao trong workspace hiện tại." };
       }
       if (fork) return { isError: true, text: "fork không dùng kèm workspaceId." };
@@ -576,15 +576,17 @@ export default function contribute(server: PluginServerContext) {
   const controller = new AbortController();
   setMaxListeners(0, controller.signal);
   const library = createLibrary();
+  const botIdentity = createBotIdentity(library.settings);
+  // Memory của thư mục Bot chỉ cấp cho Bot đã xác thực; agent khác mở trong thư mục đó không có memory.
   const projectMemory = createProjectMemory({
     settings: library.settings,
-    framing: ({ metadata, parent }) => (isBotAgent(metadata, parent) ? botMemoryFraming : undefined),
+    private: { root: botDir(library.dataDir), framing: botMemoryFraming, isOwner: botIdentity.isBot },
   });
   const resolveWorkerModel = createWorkerModelResolver({ disabledProviders: () => library.settings.disabledProviders() });
   const { restore, notifyParentWhenDone, runsForWorker } = createNotificationWatchers(controller.signal, resolveWorkerModel);
   registerLibraryRpc(server, library);
   registerMemoryRpc(server, library.settings);
-  registerBotRpc(server, { dataDir: library.dataDir, settings: library.settings });
+  registerBotRpc(server, { dataDir: library.dataDir, identity: botIdentity, settings: library.settings });
   const createWorkflowMaker = defineWorkflowMakerTool(notifyParentWhenDone, resolveWorkerModel, library);
   const createWorker = defineWorkerTool(notifyParentWhenDone, resolveWorkerModel, library);
   const readWorkflow = defineReadWorkflowTool(library);
@@ -658,10 +660,10 @@ export default function contribute(server: PluginServerContext) {
     if (request.purpose !== "interactive") return;
     const result = await tierLaunch(request);
     // Bot là một Main đặc biệt: thêm vai trò Bot sau hướng dẫn Main.
-    const bot = isBotAgent(request.metadata, request.labels?.[parentLabel])
+    const bot = await botIdentity.isBot(request.agentId, request.labels?.[parentLabel])
       ? botInstructions(await library.settings.botProfile())
       : undefined;
-    // Project memory cho mọi agent tương tác có workspace (Main, Worker, WorkFlow Maker, bước workflow); Bot nhận Bot memory.
+    // Project memory cho mọi agent tương tác có workspace, trừ agent nền (gồm bước agent() của workflow script); Bot nhận Bot memory.
     const memory = await projectMemory.launch(request, paseo);
     if (!memory && !bot) return result;
     return {

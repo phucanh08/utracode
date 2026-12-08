@@ -262,3 +262,60 @@ test('RPC tab Memory: đọc/ghi/xoá theo workspace, toggle host, xem được 
   assert.deepEqual((await call('memory.list', { workspaceId: 'ws' })).topics, []);
   await assert.rejects(call('memory.list', { workspaceId: 'missing' }), /Không tìm thấy project/);
 });
+
+test('review M3: memory.md (khác hoa/thường) không dùng được như topic; trùng tên khác hoa/thường bị từ chối', async () => {
+  const location = await project();
+  await writeMemoryNotes(location, 'Ghi chú quý.');
+  for (const name of ['memory.md', 'Memory.md', 'MEMORY.md']) {
+    await assert.rejects(writeTopic(location, name, { meta: meta(), body: '' }), /mục lục/);
+    await assert.rejects(deleteTopic(location, name), /mục lục/);
+  }
+  assert.equal((await readMemorySnapshot(location)).notes.content, 'Ghi chú quý.');
+  await writeTopic(location, 'lint.md', { meta: meta(), body: 'x' });
+  await assert.rejects(writeTopic(location, 'Lint.md', { meta: meta(), body: 'y' }), /khác hoa\/thường/);
+});
+
+test('review M4: nhiều tệp lạ trong thư mục không làm mất ghi chú hay topic', async () => {
+  const location = await project();
+  await writeMemoryNotes(location, 'Giữ ghi chú này.');
+  await Promise.all(Array.from({ length: 600 }, (_, i) => writeFile(join(memoryDir(location), `aaa-${String(i).padStart(3, '0')}.txt`), '')));
+  await writeTopic(location, 'zz.md', { meta: meta('ZZ', 'cuối danh sách'), body: 'x' });
+  const snapshot = await readMemorySnapshot(location);
+  assert.equal(snapshot.notes.content, 'Giữ ghi chú này.');
+  assert.deepEqual(snapshot.topics.map((t) => t.file), ['zz.md']);
+});
+
+test('review M5: mục lục mới vượt giới hạn thì không đổi topic', async () => {
+  const location = await project();
+  await writeMemoryNotes(location, 'x'.repeat(64 * 1024 - 200));
+  const before = await readMemoryFile(location, 'MEMORY.md');
+  await assert.rejects(writeTopic(location, 'big.md', { meta: meta('B'.repeat(100), 'd'.repeat(290)), body: 'x' }), /MEMORY\.md sẽ dài/);
+  await assert.rejects(readMemoryFile(location, 'big.md'), /Không có tệp/);
+  assert.equal(await readMemoryFile(location, 'MEMORY.md'), before);
+});
+
+test('review M10: create từ chối ghi đè topic có sẵn; giới hạn số topic', async () => {
+  const location = await project();
+  await writeTopic(location, 'a.md', { meta: meta('A', 'cũ'), body: 'cũ' }, { create: true });
+  await assert.rejects(writeTopic(location, 'a.md', { meta: meta('A', 'mới'), body: 'mới' }, { create: true }), /Đã có topic "a\.md"/);
+  assert.match(await readMemoryFile(location, 'a.md'), /cũ/);
+  await writeTopic(location, 'a.md', { meta: meta('A', 'mới'), body: 'mới' });
+  assert.match(await readMemoryFile(location, 'a.md'), /mới/);
+
+  for (let i = 1; i < 100; i++) await writeTopic(location, `t${String(i).padStart(3, '0')}.md`, { meta: meta(`T${i}`, 'd'), body: '' });
+  await assert.rejects(writeTopic(location, 'one-more.md', { meta: meta(), body: '' }), /tối đa/);
+  await writeTopic(location, 'a.md', { meta: meta('A', 'sửa vẫn được'), body: '' });
+});
+
+test('review M8: metadata giới hạn khi ghi và bị cắt trong prompt; danh sách topic có ngân sách byte', async () => {
+  const location = await project();
+  await assert.rejects(writeTopic(location, 'm.md', { meta: { ...meta(), metadata: { blob: 'x'.repeat(2000) } }, body: '' }), /metadata tối đa/);
+  const topics = Array.from({ length: 60 }, (_, i) => ({
+    file: `t${i}.md`, status: 'ok', name: 'N'.repeat(120), description: 'D'.repeat(300), metadata: { note: 'm'.repeat(900) },
+  }));
+  const prompt = buildMemoryPrompt({ title: 'M', intro: 'i', dir: '/d', snapshot: { notes: null, topics } });
+  const section = prompt.slice(prompt.indexOf('## Topic'), prompt.indexOf('## Cách dùng'));
+  assert.ok(Buffer.byteLength(section) < 17 * 1024, `section ${Buffer.byteLength(section)} byte`);
+  assert.doesNotMatch(prompt, /m{300}/);
+  assert.match(prompt, /…và \d+ topic nữa/);
+});

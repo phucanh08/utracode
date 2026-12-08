@@ -101,7 +101,7 @@ function TopicEditor({ theme, layout, workspaceId, initial, existing, onDone }: 
         throw new Error("Kiểm tra lại các trường được đánh dấu.");
       }
       setErrors({});
-      return saveTopic({ workspaceId, topic: parsed.data });
+      return saveTopic({ workspaceId, topic: parsed.data, create: !existing });
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: queryRoot });
@@ -241,7 +241,7 @@ export function MemorySettings({ theme, layout }: PluginSurfaceProps) {
     if (!projects.has(workspace.projectId)) projects.set(workspace.projectId, { label: workspace.projectDisplayName, value: workspace.id });
   }
   return (
-    <SettingsSection title="Memory" info="Memory dùng chung của từng project, lưu ở .utracode/memory trong root checkout, không vào git.">
+    <SettingsSection title="Memory" info="Memory dùng chung của từng project, lưu ở .utracode/memory trong root checkout. Lần ghi đầu tạo .gitignore trong thư mục đó để memory không vào git; .gitignore có sẵn được giữ nguyên.">
       <View style={{ gap: 12 }}>
         <MemoryToggle theme={theme} />
         <SettingsCard>

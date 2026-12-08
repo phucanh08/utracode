@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import contribute from '../index.server.ts';
-import { botDir, botInstructions, botKey, botReadTools, botStatus, isBotAgent, parentLabel, registerBotRpc } from '../server/bot/index.ts';
+import { botDir, botInstructions, botKey, botReadTools, botStatus, createBotIdentity, parentLabel, registerBotRpc } from '../server/bot/index.ts';
 import { defaultDataDir } from '../server/library/files.ts';
 import { createSettings } from '../server/library/settings.ts';
 import { projectMemoryLocation, readMemorySnapshot, writeTopic } from '../server/memory/store.ts';
@@ -18,7 +18,7 @@ const snapshot = (id, fields = {}) => ({
   updatedAt: '2026-12-08T00:00:00Z', ...fields,
 });
 
-function fakePaseo(initial = []) {
+function fakePaseo(initial = [], registered = async () => []) {
   const agents = [...initial];
   const created = [];
   const archived = [];
@@ -47,8 +47,8 @@ function fakePaseo(initial = []) {
           agents: {
             async create(options) {
               await new Promise((resolve) => setImmediate(resolve));
-              const id = `bot-${created.length + 1}`;
-              created.push(options);
+              const id = options.agentId ?? `bot-${created.length + 1}`;
+              created.push({ ...options, registeredBeforeCreate: (await registered()).includes(id) });
               agents.push(snapshot(id, { metadata: options.metadata, workspaceId: 'bot-ws' }));
               return { id };
             },
@@ -65,22 +65,27 @@ function fakePaseo(initial = []) {
 async function rpc(fake, settings) {
   settings ??= createSettings(join(await mkdtemp(join(tmpdir(), 'utracode-bot-')), 'data'));
   const handlers = new Map();
-  registerBotRpc({ handle: (contract, handler) => handlers.set(contract.name, handler) }, { dataDir: defaultDataDir(), settings });
+  registerBotRpc({ handle: (contract, handler) => handlers.set(contract.name, handler) }, { dataDir: defaultDataDir(), identity: createBotIdentity(settings), settings });
   return (name, input = {}) => handlers.get(name)(input, { paseo: fake.paseo });
 }
 
-test('isBotAgent: cần metadata và không có agent cha', () => {
-  assert.equal(isBotAgent({ [botKey]: true }, null), true);
-  assert.equal(isBotAgent({ [botKey]: true }, 'parent'), false);
-  assert.equal(isBotAgent({ [botKey]: 'true' }, null), false);
-  assert.equal(isBotAgent({}, null), false);
+test('createBotIdentity: Bot là ID trong danh sách và không có agent cha', async () => {
+  const settings = createSettings(join(await mkdtemp(join(tmpdir(), 'utracode-bot-')), 'data'));
+  const identity = createBotIdentity(settings);
+  assert.equal(await identity.isBot('a', null), false);
+  await Promise.all([settings.addBotAgentId('a'), settings.saveProjectMemoryEnabled(false), settings.addBotAgentId('b')]);
+  assert.equal(await identity.isBot('a', null), true);
+  assert.equal(await identity.isBot('a', 'parent'), false);
+  assert.equal(await identity.isBot('c', null), false);
+  assert.deepEqual(await identity.ids(), ['a', 'b']);
+  assert.equal(await settings.projectMemoryEnabled(), false, 'ghi song song không mất khoá khác');
 });
 
 test('botStatus: Needs you và Working, bỏ Bot, agent nền, đã archive', async () => {
   const fake = fakePaseo([
-    snapshot('old-bot', { metadata: { [botKey]: true }, archivedAt: 'x' }),
-    snapshot('bot', { metadata: { [botKey]: true } }),
-    snapshot('fake-bot', { metadata: { [botKey]: true }, labels: { [parentLabel]: 'x' }, requiresAttention: true, attentionReason: 'finished' }),
+    snapshot('old-bot', { archivedAt: 'x' }),
+    snapshot('bot'),
+    snapshot('fake-bot', { metadata: { [botKey]: true }, requiresAttention: true, attentionReason: 'finished' }),
     snapshot('perm', { requiresAttention: true, attentionReason: 'permission', updatedAt: '2026-12-08T01:00:00Z' }),
     snapshot('err', { status: 'error', requiresAttention: true, attentionReason: 'error' }),
     snapshot('bg', { requiresAttention: true, attentionReason: 'finished', background: true }),
@@ -89,40 +94,47 @@ test('botStatus: Needs you và Working, bỏ Bot, agent nền, đã archive', as
     snapshot('w2', { labels: { [parentLabel]: 'old-bot' }, requiresAttention: true, attentionReason: 'finished' }),
     snapshot('other', { labels: { [parentLabel]: 'perm' }, status: 'running' }),
   ]);
-  const status = await botStatus(fake.paseo);
+  const status = await botStatus(fake.paseo, ['old-bot', 'bot']);
   assert.equal(status.agentId, 'bot');
   assert.deepEqual(status.needsYou.map((row) => [row.agentId, row.state]), [['perm', 'waiting'], ['err', 'error'], ['fake-bot', 'finished'], ['w2', 'finished']]);
   assert.deepEqual(status.working.map((row) => [row.agentId, row.state]), [['w2', 'finished'], ['w1', 'running']]);
 });
 
 test('bot.open tạo Bot một lần trong thư mục Bot, có toolPolicy chỉ gồm tool đọc; bot.clear archive và giữ memory', async () => {
-  const fake = fakePaseo();
   const settings = createSettings(join(await mkdtemp(join(tmpdir(), 'utracode-bot-')), 'data'));
+  // Agent tự gắn metadata Bot không được bot.open trả về hay bot.clear archive.
+  const fake = fakePaseo([snapshot('forged', { metadata: { [botKey]: true } })], () => settings.botAgentIds());
   await settings.saveBotProfile({ name: 'Mèo', icon: '🐱' });
   const call = await rpc(fake, settings);
 
   const [first, second] = await Promise.all([call('bot.open'), call('bot.open')]);
-  assert.deepEqual(first, { agentId: 'bot-1', created: true });
+  assert.equal(first.created, true);
+  assert.notEqual(first.agentId, 'forged');
   assert.deepEqual(second, first);
   assert.equal(fake.created.length, 1);
   assert.deepEqual(fake.opened, [botDir(defaultDataDir())]);
   const [options] = fake.created;
+  assert.equal(options.agentId, first.agentId);
+  assert.equal(options.registeredBeforeCreate, true, 'ID ghi vào danh sách trước khi tạo để hook mở phiên nhận ra Bot');
   assert.deepEqual(options.metadata, { [botKey]: true });
   assert.equal(options.title, 'Mèo');
   assert.deepEqual(options.config.toolPolicy.preapproved.map(({ server, tool }) => `${server}/${tool}`), botReadTools.map((tool) => `paseo/${tool}`));
   for (const tool of ['create_agent', 'send_agent_prompt', 'respond_to_permission', 'create_workspace']) assert.ok(!botReadTools.includes(tool));
-  assert.deepEqual(await call('bot.open'), { agentId: 'bot-1', created: false });
+  assert.deepEqual(await call('bot.open'), { agentId: first.agentId, created: false });
 
   const status = await call('bot.status');
   assert.deepEqual(status.profile, { name: 'Mèo', icon: '🐱' });
-  assert.equal(status.agentId, 'bot-1');
+  assert.equal(status.agentId, first.agentId);
 
   const memory = projectMemoryLocation(botDir(defaultDataDir()));
   await writeTopic(memory, 'user.md', { meta: { name: 'Người dùng', description: 'Thích tiếng Việt' }, body: 'x' });
   assert.deepEqual(await call('bot.clear'), { archived: 1 });
   assert.deepEqual((await readMemorySnapshot(memory)).topics.map((topic) => topic.file), ['user.md']);
+  assert.deepEqual(fake.archived, [first.agentId]);
   assert.equal((await call('bot.status')).agentId, null);
-  assert.deepEqual(await call('bot.open'), { agentId: 'bot-2', created: true });
+  const again = await call('bot.open');
+  assert.equal(again.created, true);
+  assert.notEqual(again.agentId, first.agentId);
 });
 
 test('bot.profile.save cắt khoảng trắng; settings giữ khoá khác', async () => {
@@ -133,7 +145,7 @@ test('bot.profile.save cắt khoảng trắng; settings giữ khoá khác', asyn
   assert.equal(await settings.projectMemoryEnabled(), false);
 });
 
-test('open hook: Bot nhận vai trò Bot và Bot memory kể cả khi project memory tắt; agent con gắn metadata thì không', async (t) => {
+test('open hook: chỉ Bot đã đăng ký nhận vai trò Bot và Bot memory; agent khác trong thư mục Bot không có memory', async (t) => {
   const hooks = new Map();
   t.after(contribute({ handle() {}, addHook(name, hook) { hooks.set(name, hook); return () => hooks.delete(name); } }));
   const fake = fakePaseo();
@@ -141,22 +153,43 @@ test('open hook: Bot nhận vai trò Bot và Bot memory kể cả khi project me
   await writeTopic(projectMemoryLocation(botDir(defaultDataDir())), 'project-utracode.md', { meta: { name: 'UtraCode', description: 'Plugin Paseo' }, body: 'x' });
   const settings = join(defaultDataDir(), 'settings.json');
   await mkdir(defaultDataDir(), { recursive: true });
-  await writeFile(settings, JSON.stringify({ projectMemory: false, bot: { name: 'Mèo', icon: '' } }));
+  const configure = (projectMemory) =>
+    writeFile(settings, JSON.stringify({ projectMemory, bot: { name: 'Mèo', icon: '' }, botAgents: ['bot'] }));
   t.after(() => rm(settings, { force: true }));
   const open = (fields) => hooks.get('agent.open.before')({
-    request: { workspaceId: 'bot-ws', metadata: { [botKey]: true }, labels: {}, purpose: 'interactive', tools: [], ...fields },
+    request: { agentId: 'bot', workspaceId: 'bot-ws', metadata: { [botKey]: true }, labels: {}, purpose: 'interactive', tools: [], ...fields },
   }, { paseo: fake.paseo });
+  const memoryTools = (opened) => opened.tools.filter((tool) => tool.name.endsWith('_project_memory'));
 
+  // Bot memory luôn bật kể cả khi công tắc project memory tắt.
+  await configure(false);
   const bot = await open({});
   const prompts = bot.appendSystemPrompt.join('\n\n');
   assert.match(prompts, /Bạn là Mèo, trợ lý cá nhân/);
   assert.match(prompts, /# Bot memory/);
   assert.match(prompts, /project-utracode\.md \| UtraCode: Plugin Paseo/);
   assert.ok(prompts.indexOf('Bạn là Main') < prompts.indexOf('# Bot\n'), 'hướng dẫn Main đứng trước vai trò Bot');
-  assert.ok(bot.tools.some((tool) => tool.name === 'write_project_memory'));
+  assert.equal(memoryTools(bot).length, 4);
 
-  const nested = await open({ labels: { [parentLabel]: 'bot' } });
-  assert.doesNotMatch(nested.appendSystemPrompt.join('\n'), /trợ lý cá nhân|Bot memory|Project memory/);
+  // Project memory bật: Worker của Bot, Main thường và agent tự gắn metadata trong thư mục Bot đều không có Bot memory.
+  await configure(true);
+  for (const fields of [
+    { agentId: 'worker', labels: { [parentLabel]: 'bot' }, metadata: {} },
+    { agentId: 'main', metadata: {} },
+    { agentId: 'forged' },
+  ]) {
+    const opened = await open(fields);
+    const text = opened.appendSystemPrompt.join('\n');
+    assert.doesNotMatch(text, /trợ lý cá nhân|Bot memory|Project memory|project-utracode/, JSON.stringify(fields));
+    assert.equal(memoryTools(opened).length, 0, JSON.stringify(fields));
+  }
+
+  // Tool lấy từ Bot nhưng gọi bằng agent khác trong thư mục Bot cũng bị từ chối lúc thực thi.
+  const list = memoryTools(bot).find((tool) => tool.name === 'list_project_memory');
+  const run = (agent) => list.execute({}, { agent: { workspaceId: 'bot-ws', metadata: {}, parentAgentId: null, ...agent }, paseo: fake.paseo, signal: new AbortController().signal });
+  assert.match((await run({ id: 'main' })).text, /không có memory/);
+  assert.match((await run({ id: 'bot', parentAgentId: 'x' })).text, /không có memory/);
+  assert.match((await run({ id: 'bot' })).text, /project-utracode\.md/);
 });
 
 test('botInstructions nói rõ chưa có tự duyệt và nội dung ngoài là dữ liệu', () => {

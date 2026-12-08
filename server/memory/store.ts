@@ -12,6 +12,11 @@ export const indexLineLimit = 200;
 export const indexByteLimit = 25 * 1024;
 export const memoryFileByteLimit = 64 * 1024;
 export const promptTopicLimit = 60;
+// Mục lục phải vừa một tệp 64 KB: mỗi dòng tối đa ~450 byte (name 120 + description 300).
+export const maxTopics = 100;
+export const metadataByteLimit = 1024;
+// Đọc cả thư mục để không bỏ sót MEMORY.md hay topic khi có tệp lạ; vẫn chặn thư mục bất thường.
+const maxDirectoryEntries = 5000;
 const fileNamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/;
 const frontmatter = /^﻿?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/;
 const topicsStart = "<!-- utracode:topics — plugin tự sinh từ header các topic, đừng sửa tay -->";
@@ -34,7 +39,8 @@ const singleLine = (max: number) =>
 export const topicMetaSchema = z.object({
   name: singleLine(120),
   description: singleLine(300),
-  metadata: z.record(z.string(), z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional()
+    .refine((value) => value === undefined || Buffer.byteLength(JSON.stringify(value)) <= metadataByteLimit, `metadata tối đa ${metadataByteLimit} byte JSON`),
 });
 export type TopicMeta = z.infer<typeof topicMetaSchema>;
 
@@ -56,6 +62,9 @@ export interface MemorySnapshot {
 export type TopicDocument =
   | { status: "ok"; meta: TopicMeta; body: string }
   | { status: "invalid"; problem: string; body: string };
+
+// Trên filesystem không phân biệt hoa/thường, memory.md là cùng tệp với MEMORY.md.
+export const isIndexName = (file: string) => file.toLowerCase() === memoryIndexFile.toLowerCase();
 
 export function assertMemoryFileName(file: string) {
   if (!fileNamePattern.test(file)) {
@@ -148,17 +157,16 @@ export async function readMemoryFile(location: MemoryLocation, file: string) {
   return text;
 }
 
-async function listTopics(location: MemoryLocation): Promise<{ hasIndex: boolean; topics: TopicEntry[] }> {
+async function listTopics(location: MemoryLocation): Promise<TopicEntry[]> {
   let entries;
   try {
-    entries = await listContained(location.root, [...location.segments]);
+    entries = await listContained(location.root, [...location.segments], maxDirectoryEntries);
   } catch (error) {
     throw new MemoryError(`Không đọc được thư mục memory: ${(error as Error).message}`);
   }
-  const files = entries.filter((entry) => entry.isFile() && fileNamePattern.test(entry.name)).map((entry) => entry.name);
+  const files = entries.filter((entry) => entry.isFile() && fileNamePattern.test(entry.name) && !isIndexName(entry.name)).map((entry) => entry.name);
   const topics: TopicEntry[] = [];
   for (const file of files) {
-    if (file === memoryIndexFile) continue;
     const text = await readText(location, file).catch((error: Error) => error);
     if (text instanceof Error || text === undefined) {
       topics.push({ file, status: "invalid", problem: text instanceof Error ? text.message : "không đọc được" });
@@ -167,13 +175,19 @@ async function listTopics(location: MemoryLocation): Promise<{ hasIndex: boolean
     const topic = parseTopic(text);
     topics.push(topic.status === "ok" ? { file, status: "ok", ...topic.meta } : { file, status: "invalid", problem: topic.problem });
   }
-  return { hasIndex: files.includes(memoryIndexFile), topics };
+  return topics;
+}
+
+// Ghi chú hiện tại của MEMORY.md (đọc thẳng tệp, không qua danh sách thư mục); null khi chưa có.
+async function currentNotes(location: MemoryLocation) {
+  const text = await readText(location, memoryIndexFile);
+  return text === undefined ? null : splitIndex(text);
 }
 
 export async function readMemorySnapshot(location: MemoryLocation): Promise<MemorySnapshot> {
-  const { hasIndex, topics } = await listTopics(location);
-  if (!hasIndex) return { notes: null, topics };
-  return { notes: truncateNotes(splitIndex(await readMemoryFile(location, memoryIndexFile))), topics };
+  const topics = await listTopics(location);
+  const notes = await currentNotes(location);
+  return { notes: notes === null ? null : truncateNotes(notes), topics };
 }
 
 async function writeText(location: MemoryLocation, file: string, text: string) {
@@ -204,9 +218,15 @@ async function ensureGitignore(location: MemoryLocation) {
 
 // Ghi lại MEMORY.md: giữ ghi chú, sinh lại khối mục lục từ header các topic hiện có.
 async function rebuildIndex(location: MemoryLocation, notes?: string) {
-  const { hasIndex, topics } = await listTopics(location);
-  const current = notes ?? (hasIndex ? splitIndex(await readMemoryFile(location, memoryIndexFile)) : "");
-  await writeText(location, memoryIndexFile, formatIndex(current, topics));
+  const topics = await listTopics(location);
+  await writeText(location, memoryIndexFile, formatIndex(notes ?? (await currentNotes(location)) ?? "", topics));
+}
+
+function assertFits(file: string, text: string) {
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > memoryFileByteLimit) {
+    throw new MemoryError(`Tệp ${file} sẽ dài ${bytes} byte, vượt giới hạn ${memoryFileByteLimit}. Rút gọn ghi chú hoặc gộp bớt topic.`);
+  }
 }
 
 // Agent chỉ viết phần ghi chú; khối mục lục trong content (nếu có) bị bỏ và sinh lại.
@@ -214,21 +234,42 @@ export async function writeMemoryNotes(location: MemoryLocation, content: string
   return exclusive(location, () => rebuildIndex(location, splitIndex(content)));
 }
 
-export async function writeTopic(location: MemoryLocation, file: string, input: { meta: unknown; body: string }) {
+// Kiểm mục lục mới vừa giới hạn trước khi đổi topic; ghi mục lục lỗi thì trả topic về bản cũ.
+// `create` từ chối khi topic đã có (so tên không phân biệt hoa/thường).
+export async function writeTopic(location: MemoryLocation, file: string, input: { meta: unknown; body: string }, options: { create?: boolean } = {}) {
   assertMemoryFileName(file);
-  if (file === memoryIndexFile) throw new MemoryError(`${memoryIndexFile} là mục lục, không phải topic.`);
+  if (isIndexName(file)) throw new MemoryError(`${memoryIndexFile} là mục lục, không phải topic.`);
   const parsed = topicMetaSchema.safeParse(input.meta);
   if (!parsed.success) throw new MemoryError(`Topic "${file}" cần name và description: ${describeIssues(parsed.error)}.`);
+  const text = formatTopic(parsed.data, input.body);
+  assertFits(file, text);
   return exclusive(location, async () => {
-    await writeText(location, file, formatTopic(parsed.data, input.body));
-    await rebuildIndex(location);
+    const topics = await listTopics(location);
+    const existing = topics.find((topic) => topic.file.toLowerCase() === file.toLowerCase());
+    if (existing && existing.file !== file) throw new MemoryError(`Đã có topic "${existing.file}" (khác hoa/thường); dùng đúng tên đó.`);
+    if (existing && options.create) throw new MemoryError(`Đã có topic "${file}". Mở topic đó để sửa hoặc chọn tên khác.`);
+    if (!existing && topics.length >= maxTopics) throw new MemoryError(`Memory đã có ${maxTopics} topic, tối đa. Gộp hoặc xoá bớt topic trước.`);
+    const next = [...topics.filter((topic) => topic.file !== file), { file, status: "ok" as const, ...parsed.data }]
+      .sort((a, b) => a.file.localeCompare(b.file));
+    const index = formatIndex((await currentNotes(location)) ?? "", next);
+    assertFits(memoryIndexFile, index);
+    const previous = existing ? await readText(location, file) : undefined;
+    await writeText(location, file, text);
+    try {
+      await writeText(location, memoryIndexFile, index);
+    } catch (error) {
+      await (previous === undefined
+        ? removeContained(location.root, [...location.segments, file])
+        : writeText(location, file, previous)).catch(() => {});
+      throw error;
+    }
     return parsed.data;
   });
 }
 
 export async function deleteTopic(location: MemoryLocation, file: string) {
   assertMemoryFileName(file);
-  if (file === memoryIndexFile) throw new MemoryError(`${memoryIndexFile} là mục lục, không xoá được; ghi lại phần ghi chú thay vì xoá.`);
+  if (isIndexName(file)) throw new MemoryError(`${memoryIndexFile} là mục lục, không xoá được; ghi lại phần ghi chú thay vì xoá.`);
   return exclusive(location, async () => {
     let removed;
     try {
@@ -248,6 +289,6 @@ export async function readMemoryNotes(location: MemoryLocation) {
 }
 
 export async function readTopic(location: MemoryLocation, file: string): Promise<TopicDocument> {
-  if (file === memoryIndexFile) throw new MemoryError(`${memoryIndexFile} là mục lục, không phải topic.`);
+  if (isIndexName(file)) throw new MemoryError(`${memoryIndexFile} là mục lục, không phải topic.`);
   return parseTopic(await readMemoryFile(location, file));
 }

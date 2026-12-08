@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
@@ -6,7 +7,8 @@ import { botStatusRpc, clearBotRpc, openBotRpc, saveBotProfileRpc, type BotRow }
 import { agentProvider, pickThinking } from "../../shared/commands.ts";
 import type { BotProfile, Settings } from "../library/settings.ts";
 
-// Bot là agent gắn metadata này và không có agent cha. Chỉ server của plugin đặt metadata lúc tạo (bot.open).
+// Bot là agent có ID trong danh sách bot.open đã ghi (`botAgents` trong settings) và không có agent cha.
+// Metadata `utracode.bot` chỉ để người đọc nhận ra; client đặt được metadata nên không dùng để nhận dạng.
 export const botKey = "utracode.bot";
 export const parentLabel = "paseo.parent-agent-id";
 export const botDir = (dataDir: string) => join(dataDir, "bot");
@@ -18,8 +20,11 @@ export const botReadTools = [
 ] as const;
 export const botToolPolicy = () => ({ preapproved: botReadTools.map((tool) => ({ kind: "mcp" as const, server: "paseo", tool })) });
 
-export function isBotAgent(metadata: Readonly<Record<string, unknown>> | undefined, parent: string | null | undefined) {
-  return metadata?.[botKey] === true && !parent;
+export type BotIdentity = { isBot(agentId: string, parent: string | null | undefined): Promise<boolean>; ids(): Promise<string[]> };
+
+export function createBotIdentity(settings: Pick<Settings, "botAgentIds">): BotIdentity {
+  const ids = () => settings.botAgentIds().catch(() => [] as string[]);
+  return { ids, isBot: async (agentId, parent) => !parent && (await ids()).includes(agentId) };
 }
 
 export const botMemoryFraming = {
@@ -64,7 +69,6 @@ async function* listAgents(paseo: PaseoApi, includeArchived: boolean) {
   } while (cursor !== undefined);
 }
 
-const isBotSnapshot = (agent: PaseoAgent) => isBotAgent(agent.metadata ?? undefined, agent.labels?.[parentLabel]);
 
 function rowState(agent: PaseoAgent): BotRow["state"] {
   if (agent.attentionReason === "permission" || agent.pendingPermissions?.length) return "waiting";
@@ -93,12 +97,12 @@ const sortRows = (rows: BotRow[]) =>
 
 // Needs you: agent đang chờ người dùng (duyệt quyền, lỗi, xong chưa xem), không gồm Bot, agent nền, đã archive.
 // Working: Worker do Bot tạo (label cha là một agent Bot, kể cả Bot đã clear), chưa archive.
-export async function botStatus(paseo: PaseoApi) {
+export async function botStatus(paseo: PaseoApi, botIds: readonly string[]) {
   const bots = new Set<string>();
   let live: string | null = null;
   const agents: PaseoAgent[] = [];
   for await (const agent of listAgents(paseo, true)) {
-    if (isBotSnapshot(agent)) {
+    if (botIds.includes(agent.id) && !agent.labels?.[parentLabel]) {
       bots.add(agent.id);
       if (!agent.archivedAt) live = agent.id;
       continue;
@@ -110,15 +114,19 @@ export async function botStatus(paseo: PaseoApi) {
   return { agentId: live, needsYou: sortRows(needsYou), working: sortRows(working) };
 }
 
-export function registerBotRpc(server: Pick<PluginServerContext, "handle">, deps: { dataDir: string; settings: Pick<Settings, "botProfile" | "saveBotProfile" | "disabledProviders"> }) {
-  server.handle(botStatusRpc, async (_, { paseo }) => ({ profile: await deps.settings.botProfile(), ...await botStatus(paseo) }));
+export function registerBotRpc(
+  server: Pick<PluginServerContext, "handle">,
+  deps: { dataDir: string; identity: BotIdentity; settings: Pick<Settings, "botProfile" | "saveBotProfile" | "disabledProviders" | "addBotAgentId"> },
+) {
+  const status = async (paseo: PaseoApi) => botStatus(paseo, await deps.identity.ids());
+  server.handle(botStatusRpc, async (_, { paseo }) => ({ profile: await deps.settings.botProfile(), ...await status(paseo) }));
   server.handle(saveBotProfileRpc, (profile) => deps.settings.saveBotProfile(profile));
 
   // Tuần tự để hai client bấm cùng lúc không tạo hai Bot.
   let opening: Promise<{ agentId: string; created: boolean }> | undefined;
   server.handle(openBotRpc, (_, { paseo }) => {
     opening ??= (async () => {
-      const { agentId } = await botStatus(paseo);
+      const { agentId } = await status(paseo);
       if (agentId) return { agentId, created: false };
       const dir = botDir(deps.dataDir);
       await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -128,7 +136,11 @@ export function registerBotRpc(server: Pick<PluginServerContext, "handle">, deps
       const models = await paseo.providers.listModels(providerId).then((result) => result.models, () => undefined);
       const thinkingOptionId = pickThinking(models, model.join("/"));
       const profile = await deps.settings.botProfile();
+      // Ghi ID trước khi tạo để hook mở phiên đầu tiên đã nhận ra Bot.
+      const id = randomUUID();
+      await deps.settings.addBotAgentId(id);
       const agent = await workspace.agents.create({
+        agentId: id,
         config: { provider, ...(thinkingOptionId ? { thinkingOptionId } : {}), toolPolicy: botToolPolicy() },
         title: profile.name || "Bot",
         metadata: { [botKey]: true },
@@ -142,8 +154,9 @@ export function registerBotRpc(server: Pick<PluginServerContext, "handle">, deps
 
   server.handle(clearBotRpc, async (_, { paseo }) => {
     let archived = 0;
+    const ids = await deps.identity.ids();
     for await (const agent of listAgents(paseo, false)) {
-      if (!isBotSnapshot(agent)) continue;
+      if (!ids.includes(agent.id) || agent.labels?.[parentLabel]) continue;
       await paseo.agents.ref(agent.id).archive();
       archived++;
     }

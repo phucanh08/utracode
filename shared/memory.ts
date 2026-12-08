@@ -16,7 +16,7 @@ export const memoryTopicEntry = z.union([
 export type MemoryTopicEntry = z.output<typeof memoryTopicEntry>;
 
 export const memoryTopicDraft = z.object({
-  file: memoryFileName,
+  file: memoryFileName.refine((file) => file.toLowerCase() !== "memory.md", "MEMORY.md là mục lục, không phải topic."),
   name: line(120),
   description: line(300),
   metadata: metadata.optional(),
@@ -54,7 +54,8 @@ export const saveMemoryNotesRpc = defineRpc({
 });
 export const saveMemoryTopicRpc = defineRpc({
   name: "memory.topic.save",
-  input: z.object({ ...scope, topic: memoryTopicDraft }),
+  // create: từ chối khi topic đã có, để form tạo mới không ghi đè topic cũ.
+  input: z.object({ ...scope, topic: memoryTopicDraft, create: z.boolean().optional() }),
   output: z.object({ saved: z.literal(true) }),
 });
 export const deleteMemoryTopicRpc = defineRpc({

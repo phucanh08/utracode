@@ -11,6 +11,7 @@ import { setImmediate as nextImmediate, setTimeout as delay } from 'node:timers/
 import { test } from 'node:test';
 
 import contribute from '../index.server.ts';
+import { defaultDataDir } from '../server/library/files.ts';
 import { agentLaunchConfig } from '../server/agent-launch.ts';
 import { createLibrary } from '../server/library/index.ts';
 import { isModelLimitError } from '../server/worker-model.ts';
@@ -3958,6 +3959,11 @@ test('create_worker với workspaceId: chỉ Bot, tạo Worker ở workspace đ�
   fake.paseo.workspaces.ref = (id) => id === 'bot-workspace'
     ? { async refresh() { return { projectRootPath: botRoot, workspaceDirectory: botRoot }; } }
     : { ...original(id), async refresh() { return { workspaceDirectory: target, projectRootPath: target }; } };
+  // Bot nhận dạng bằng danh sách ID bot.open đã ghi, không bằng metadata.
+  const settingsFile = join(defaultDataDir(), 'settings.json');
+  await mkdir(defaultDataDir(), { recursive: true });
+  await writeFile(settingsFile, JSON.stringify({ botAgents: ['bot'] }));
+  t.after(() => rm(settingsFile, { force: true }));
   const bot = fake.register({ id: 'bot', cwd: botRoot, workspaceId: 'bot-workspace', status: 'idle', metadata: { 'utracode.bot': true } });
   const input = { title: 'Việc', task: 'Làm việc.', agent: 'repo-only', workspaceId, ...codexSelection };
 
@@ -3968,6 +3974,9 @@ test('create_worker với workspaceId: chỉ Bot, tạo Worker ở workspace đ�
 
   const main = fake.register({ id: 'main2', cwd: botRoot, workspaceId: 'bot-workspace', status: 'idle', metadata: {} });
   assert.match((await execute(hooks, fake, main.agent, 'create_worker', input)).text, /Chỉ Bot/);
+  // Agent tự gắn metadata Bot nhưng không có trong danh sách vẫn bị từ chối.
+  const forged = fake.register({ id: 'forged', cwd: botRoot, workspaceId: 'bot-workspace', status: 'idle', metadata: { 'utracode.bot': true } });
+  assert.match((await execute(hooks, fake, forged.agent, 'create_worker', input)).text, /Chỉ Bot/);
   const child = { ...bot.agent, id: 'nested', parentAgentId: 'bot' };
   assert.match((await execute(hooks, fake, child, 'create_worker', input)).text, /Chỉ Bot/);
   assert.match((await execute(hooks, fake, bot.agent, 'create_worker', { ...input, fork: true, agent: undefined })).text, /fork không dùng kèm workspaceId/);

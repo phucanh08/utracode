@@ -1,5 +1,9 @@
 import { indexByteLimit, indexLineLimit, memoryIndexFile, promptTopicLimit, type MemorySnapshot, type TopicEntry } from "./store.ts";
 
+// Ngân sách cho danh sách topic trong prompt (ngoài ghi chú 25 KB); metadata mỗi topic cắt ngắn.
+export const promptTopicsByteLimit = 16 * 1024;
+const promptMetadataChars = 200;
+
 export const memoryToolNames = {
   list: "list_project_memory",
   read: "read_project_memory",
@@ -20,12 +24,20 @@ function describeTopic(topic: TopicEntry) {
   if (topic.status === "invalid") {
     return `- ${topic.file}: (header lỗi: ${topic.problem}; ghi lại bằng ${memoryToolNames.write})`;
   }
-  const extra = topic.metadata ? ` ${JSON.stringify(topic.metadata)}` : "";
-  return `- ${topic.file} | ${topic.name}: ${topic.description}${extra}`;
+  let extra = topic.metadata ? JSON.stringify(topic.metadata) : "";
+  if (extra.length > promptMetadataChars) extra = `${extra.slice(0, promptMetadataChars)}…`;
+  return `- ${topic.file} | ${topic.name}: ${topic.description}${extra ? ` ${extra}` : ""}`;
 }
 
-export function describeTopics(topics: readonly TopicEntry[], limit = Infinity) {
-  const shown = topics.slice(0, limit).map(describeTopic);
+export function describeTopics(topics: readonly TopicEntry[], limit = Infinity, byteLimit = Infinity) {
+  const shown: string[] = [];
+  let bytes = 0;
+  for (const topic of topics.slice(0, limit)) {
+    const line = describeTopic(topic);
+    bytes += Buffer.byteLength(line, "utf8") + 1;
+    if (bytes > byteLimit) break;
+    shown.push(line);
+  }
   const more = topics.length - shown.length;
   return [...shown, ...(more > 0 ? [`- …và ${more} topic nữa; gọi ${memoryToolNames.list}.`] : [])].join("\n");
 }
@@ -40,7 +52,7 @@ export function buildMemoryPrompt(input: { title: string; intro: string; dir: st
     sections.push(text);
   }
   sections.push(topics.length
-    ? `## Topic (chỉ header)\n\n${describeTopics(topics, promptTopicLimit)}`
+    ? `## Topic (chỉ header)\n\n${describeTopics(topics, promptTopicLimit, promptTopicsByteLimit)}`
     : "Memory chưa có topic nào.");
   sections.push(`## Cách dùng\n\n${guide}`);
   return sections.join("\n\n");

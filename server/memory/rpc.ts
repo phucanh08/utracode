@@ -37,8 +37,8 @@ export function registerMemoryRpc(server: Pick<PluginServerContext, "handle">, s
     await writeMemoryNotes(await locate(context, workspaceId), notes);
     return { saved: true as const };
   });
-  server.handle(saveMemoryTopicRpc, async ({ workspaceId, topic: { file, body, ...meta } }, context) => {
-    await writeTopic(await locate(context, workspaceId), file, { meta, body });
+  server.handle(saveMemoryTopicRpc, async ({ workspaceId, topic: { file, body, ...meta }, create }, context) => {
+    await writeTopic(await locate(context, workspaceId), file, { meta, body }, { create });
     return { saved: true as const };
   });
   server.handle(deleteMemoryTopicRpc, async ({ workspaceId, file }, context) => {
