@@ -4,7 +4,7 @@ Bot là trợ lý cá nhân của một host: một agent sống ngoài mọi pr
 
 ## Thành phần
 
-- **Identity.** Bot là agent có ID trong danh sách `botAgents` (settings của plugin) và **không** có label `paseo.parent-agent-id` (`createBotIdentity`, `server/bot/index.ts`). Chỉ RPC `bot.open` thêm ID: nó sinh ID, ghi vào danh sách rồi mới tạo agent với ID đó, để hook mở phiên đầu tiên đã nhận ra Bot. Metadata `utracode.bot: true` vẫn được gắn để người đọc nhận ra, nhưng client đặt được metadata nên nó không dùng để nhận dạng. Danh sách giữ 100 ID gần nhất.
+- **Identity.** Bot là agent có ID trong danh sách `botAgents` (settings của plugin) và **không** có label `paseo.parent-agent-id` (`createBotIdentity`, `server/bot/index.ts`). Chỉ RPC `bot.open` thêm ID: nó sinh ID, ghi vào danh sách rồi mới tạo agent với ID đó, để hook mở phiên đầu tiên đã nhận ra Bot. Metadata `utracode.bot: true` vẫn được gắn để người đọc nhận ra, nhưng client đặt được metadata nên nó không dùng để nhận dạng. Danh sách giữ 100 ID gần nhất; tạo agent lỗi thì ID bị gỡ, agent lỡ được tạo chỉ còn là agent thường.
 - **Thư mục.** `plugin-data/utracode/bot/` dưới daemon home. `bot.open` mở workspace cho thư mục này rồi tạo agent, hoặc trả Bot đang sống. Plugin không ẩn được workspace này khỏi sidebar của Paseo (không có API).
 - **Provider.** Như slash command: Claude, chuyển sang Codex khi Claude bị tạm tắt (`agentProvider`, `shared/commands.ts`), effort `high` nếu model có.
 - **Prompt.** Bot là một Main: nhận hướng dẫn Main, rồi vai trò Bot (`botInstructions`), rồi Bot memory. Thứ tự do hook `agent.open.before` (`index.server.ts`).

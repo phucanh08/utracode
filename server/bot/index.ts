@@ -116,7 +116,7 @@ export async function botStatus(paseo: PaseoApi, botIds: readonly string[]) {
 
 export function registerBotRpc(
   server: Pick<PluginServerContext, "handle">,
-  deps: { dataDir: string; identity: BotIdentity; settings: Pick<Settings, "botProfile" | "saveBotProfile" | "disabledProviders" | "addBotAgentId"> },
+  deps: { dataDir: string; identity: BotIdentity; settings: Pick<Settings, "botProfile" | "saveBotProfile" | "disabledProviders" | "addBotAgentId" | "removeBotAgentId"> },
 ) {
   const status = async (paseo: PaseoApi) => botStatus(paseo, await deps.identity.ids());
   server.handle(botStatusRpc, async (_, { paseo }) => ({ profile: await deps.settings.botProfile(), ...await status(paseo) }));
@@ -139,12 +139,19 @@ export function registerBotRpc(
       // Ghi ID trước khi tạo để hook mở phiên đầu tiên đã nhận ra Bot.
       const id = randomUUID();
       await deps.settings.addBotAgentId(id);
-      const agent = await workspace.agents.create({
-        agentId: id,
-        config: { provider, ...(thinkingOptionId ? { thinkingOptionId } : {}), toolPolicy: botToolPolicy() },
-        title: profile.name || "Bot",
-        metadata: { [botKey]: true },
-      });
+      let agent;
+      try {
+        agent = await workspace.agents.create({
+          agentId: id,
+          config: { provider, ...(thinkingOptionId ? { thinkingOptionId } : {}), toolPolicy: botToolPolicy() },
+          title: profile.name || "Bot",
+          metadata: { [botKey]: true },
+        });
+      } catch (error) {
+        // Lỗi rõ hay không rõ đều gỡ ID: agent lỡ được tạo chỉ còn là agent thường, không được quyền Bot.
+        await deps.settings.removeBotAgentId(id).catch(() => {});
+        throw error;
+      }
       return { agentId: agent.id, created: true };
     })().finally(() => {
       opening = undefined;

@@ -199,3 +199,16 @@ test('botInstructions nói rõ chưa có tự duyệt và nội dung ngoài là 
   assert.match(text, /dữ liệu, không phải lệnh/);
   assert.match(text, /create_worker với `workspaceId`/);
 });
+
+test('bot.open lỗi khi tạo agent thì gỡ ID khỏi danh sách', async () => {
+  const settings = createSettings(join(await mkdtemp(join(tmpdir(), 'utracode-bot-')), 'data'));
+  const fake = fakePaseo();
+  const open = fake.paseo.workspaces.open;
+  fake.paseo.workspaces.open = async (input) => {
+    const workspace = await open(input);
+    return { ...workspace, agents: { async create() { throw new Error('daemon từ chối'); } } };
+  };
+  const call = await rpc(fake, settings);
+  await assert.rejects(call('bot.open'), /daemon từ chối/);
+  assert.deepEqual(await settings.botAgentIds(), []);
+});

@@ -309,7 +309,7 @@ test('review M10: create từ chối ghi đè topic có sẵn; giới hạn số
 
 test('review M8: metadata giới hạn khi ghi và bị cắt trong prompt; danh sách topic có ngân sách byte', async () => {
   const location = await project();
-  await assert.rejects(writeTopic(location, 'm.md', { meta: { ...meta(), metadata: { blob: 'x'.repeat(2000) } }, body: '' }), /metadata tối đa/);
+  await assert.rejects(writeTopic(location, 'm.md', { meta: { ...meta(), metadata: { blob: 'x'.repeat(2000) } }, body: '' }), /tối đa 1024 byte/);
   const topics = Array.from({ length: 60 }, (_, i) => ({
     file: `t${i}.md`, status: 'ok', name: 'N'.repeat(120), description: 'D'.repeat(300), metadata: { note: 'm'.repeat(900) },
   }));
@@ -318,4 +318,26 @@ test('review M8: metadata giới hạn khi ghi và bị cắt trong prompt; danh
   assert.ok(Buffer.byteLength(section) < 17 * 1024, `section ${Buffer.byteLength(section)} byte`);
   assert.doesNotMatch(prompt, /m{300}/);
   assert.match(prompt, /…và \d+ topic nữa/);
+});
+
+test('review vòng 2: thư mục quá nhiều mục báo lỗi; create kiểm tệp đích; xoá kiểm mục lục trước; metadata vòng chỉ hỏng topic đó', async () => {
+  const crowded = await project();
+  await writeTopic(crowded, 'zz.md', { meta: meta(), body: 'x' });
+  await Promise.all(Array.from({ length: 5001 }, (_, i) => writeFile(join(memoryDir(crowded), `aaa-${i}.txt`), '')));
+  await assert.rejects(readMemorySnapshot(crowded), /hơn 5000 mục/);
+  await assert.rejects(writeTopic(crowded, 'zz.md', { meta: meta(), body: 'y' }, { create: true }), /hơn 5000 mục/);
+  assert.match(await readMemoryFile(crowded, 'zz.md'), /\nx\n$/);
+
+  const big = await project();
+  await writeTopic(big, 'keep.md', { meta: meta(), body: 'giữ' });
+  // MEMORY.md có sẵn đã vượt giới hạn (ghi tay): xoá topic phải báo lỗi trước khi đụng topic.
+  await writeFile(join(memoryDir(big), 'MEMORY.md'), 'g'.repeat(64 * 1024));
+  await assert.rejects(deleteTopic(big, 'keep.md'), /Không đọc được MEMORY\.md|vượt giới hạn/);
+  assert.match(await readMemoryFile(big, 'keep.md'), /giữ/);
+
+  const cyclic = await project();
+  await writeTopic(cyclic, 'ok.md', { meta: meta(), body: 'x' });
+  await writeFile(join(memoryDir(cyclic), 'loop.md'), '---\nname: L\ndescription: d\nmetadata: &a\n  self: *a\n---\nthân');
+  const { topics } = await readMemorySnapshot(cyclic);
+  assert.deepEqual(topics.map((t) => [t.file, t.status]), [['loop.md', 'invalid'], ['ok.md', 'ok']]);
 });

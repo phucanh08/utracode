@@ -86,9 +86,20 @@ export function createSettings(dataDir: string) {
     return next.then(() => added);
   }
 
+  // Gỡ ID khi tạo Bot thất bại, để danh sách chỉ giữ ID của Bot thật.
+  function removeBotAgentId(id: string) {
+    const run = async () => {
+      const kept = (await botAgentIds()).filter((entry) => entry !== id);
+      await writeContained(dataDir, [fileName], JSON.stringify({ ...await read(), botAgents: kept }, null, 2) + "\n", true);
+    };
+    const next = queue.then(run, run);
+    queue = next.catch(() => {});
+    return next;
+  }
+
   return {
     disabledProviders, saveDisabledProviders, projectMemoryEnabled, saveProjectMemoryEnabled, botProfile, saveBotProfile,
-    botAgentIds, addBotAgentId, knownProviders,
+    botAgentIds, addBotAgentId, removeBotAgentId, knownProviders,
   };
 }
 
