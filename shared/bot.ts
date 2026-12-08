@@ -36,7 +36,8 @@ export const saveBotProfileRpc = defineRpc({
 // Tìm Bot đang sống hoặc tạo mới trong thư mục Bot; client mở agent này.
 export const openBotRpc = defineRpc({
   name: "bot.open",
-  input: z.object({}),
+  // prompt: gợi ý người dùng bấm, gửi cho Bot như tin nhắn bình thường.
+  input: z.object({ prompt: z.string().max(2000).optional() }),
   output: z.object({ agentId: z.string(), created: z.boolean() }),
 });
 // Archive agent Bot, giữ memory. Lần mở sau tạo agent mới đọc lại memory.

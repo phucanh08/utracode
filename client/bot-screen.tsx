@@ -106,7 +106,7 @@ export function BotScreen({ theme, navigation, host }: PluginScreenProps) {
   const toast = useToast();
   const openAgent = navigation ? (agentId: string) => navigation.openAgent({ agentId }) : undefined;
   const open = useMutation({
-    mutationFn: () => openBot({}),
+    mutationFn: (prompt?: string) => openBot(prompt ? { prompt } : {}),
     onSuccess: async ({ agentId }) => {
       await queryClient.invalidateQueries({ queryKey: statusKey });
       if (openAgent) openAgent(agentId);
@@ -135,32 +135,44 @@ export function BotScreen({ theme, navigation, host }: PluginScreenProps) {
   if (!status.data) return <Busy theme={theme} label="Đang tải Bot…" />;
   const { profile, agentId, needsYou, working } = status.data;
 
-  if (!profile.name || renaming) {
+  if (renaming) {
     return (
-      <SettingsSection title={profile.name ? "Đổi tên Bot" : "Chào bạn 👋"}>
-        <View style={{ gap: 12 }}>
-          {profile.name ? null : (
-            <Notice theme={theme}>
-              Mình là trợ lý cá nhân của bạn trên host này: nhớ cách bạn làm việc, theo dõi các phiên đang chờ bạn và giao việc cho Worker. Đặt tên cho mình nhé.
-            </Notice>
-          )}
-          <ProfileForm theme={theme} initial={profile} onSaved={() => setRenaming(false)} onCancel={profile.name ? () => setRenaming(false) : undefined} />
-        </View>
+      <SettingsSection title="Đổi tên Bot">
+        <ProfileForm theme={theme} initial={profile} onSaved={() => setRenaming(false)} onCancel={() => setRenaming(false)} />
       </SettingsSection>
     );
   }
 
+  const name = profile.name || "Bot";
+  const suggestions = [
+    ...(profile.name ? [] : ["Gọi bạn là Mèo 🐱"]),
+    "Có phiên nào đang chờ mình không?",
+    "Tóm tắt tình hình các project giúp mình",
+  ];
   return (
-    <SettingsSection title={`${profile.icon ? `${profile.icon} ` : ""}${profile.name}`}>
+    <SettingsSection title={`${profile.icon ? `${profile.icon} ` : ""}${name}`}>
       <View style={{ gap: 16 }}>
+        {profile.name ? null : (
+          <Notice theme={theme}>
+            Chào bạn 👋 Mình là trợ lý cá nhân trên host này: nhớ cách bạn làm việc, theo dõi các phiên đang chờ bạn và giao việc cho Worker. Cứ nhắn bình thường; muốn đặt tên cho mình thì nhắn kiểu "gọi bạn là Mèo 🐱".
+          </Notice>
+        )}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
           <Button
             theme={theme} tone="primary" disabled={open.isPending}
-            label={open.isPending ? "Đang mở…" : agentId ? `Chat với ${profile.name}` : `Bắt đầu chat với ${profile.name}`}
-            onPress={() => open.mutate()}
+            label={open.isPending ? "Đang mở…" : agentId ? `Chat với ${name}` : `Bắt đầu chat với ${name}`}
+            onPress={() => open.mutate(undefined)}
           />
-          <Button theme={theme} label="Đổi tên" onPress={() => setRenaming(true)} />
+          {profile.name ? <Button theme={theme} label="Đổi tên" onPress={() => setRenaming(true)} /> : null}
           {agentId ? <Button theme={theme} tone="danger" label="Bắt đầu lại" onPress={() => { clear.reset(); setConfirming(true); }} /> : null}
+        </View>
+        <View style={{ gap: 8 }}>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>Thử nhắn</Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {suggestions.map((text) => (
+              <Button key={text} theme={theme} label={text} disabled={open.isPending} onPress={() => open.mutate(text)} />
+            ))}
+          </View>
         </View>
         {open.error ? <Notice theme={theme} tone="danger">{errorText(open.error)}</Notice> : null}
         <Rows theme={theme} title="Cần bạn" empty="Không có agent nào đang chờ bạn." rows={needsYou} onOpen={openAgent && ((row) => openAgent(row.agentId))} />

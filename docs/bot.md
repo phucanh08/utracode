@@ -9,13 +9,13 @@ Bot là trợ lý cá nhân của một host: một agent sống ngoài mọi pr
 - **Provider.** Như slash command: Claude, chuyển sang Codex khi Claude bị tạm tắt (`agentProvider`, `shared/commands.ts`), effort `high` nếu model có.
 - **Prompt.** Bot là một Main: nhận hướng dẫn Main, rồi vai trò Bot (`botInstructions`), rồi Bot memory. Thứ tự do hook `agent.open.before` (`index.server.ts`).
 - **Bot memory.** Là project memory của thư mục Bot (`bot/.utracode/memory/`), cùng module và 4 tool `*_project_memory`, tiêu đề "Bot memory". **Luôn bật**, kể cả khi công tắc project memory của host tắt. Memory này chỉ cấp cho Bot đã xác thực, ở cả hook lẫn lúc chạy tool: Worker của Bot ở lại thư mục Bot, Main người dùng mở trong thư mục Bot hay agent tự gắn metadata đều không có memory ở đó (`PrivateMemory`, `server/memory/index.ts`). Ghi chú theo project nằm trong topic `project-<tên>.md`. Sửa được ở tab Memory (chọn project của thư mục Bot). Bot không nhận project memory của project khác; Worker Bot tạo trong project thì nhận.
-- **Tên và icon.** Lưu ở khoá `bot` trong `plugin-data/utracode/settings.json`, đọc lại mỗi lần mở phiên. Chưa có tên thì màn Bot chạy onboarding.
+- **Tên và icon.** Lưu ở khoá `bot` trong `plugin-data/utracode/settings.json`, đọc lại mỗi lần mở phiên. Không có bước bắt nhập tên: chưa có tên thì màn Bot chỉ chào và gợi ý, Bot trả lời bình thường và gợi ý đặt tên một lần trong câu trả lời đầu. Người dùng nói tên hoặc icon theo cách nào cũng được; Bot lưu bằng tool `set_bot_profile` (chỉ Bot gọi được, `defineBotProfileTool`). Có tên rồi thì màn Bot có thêm nút **Đổi tên** dùng form.
 
 ## Màn Bot
 
 Dòng **Bot** ở đầu sidebar (`addSidebarHeaderItem`) mở màn `bot` (`client/bot-screen.tsx`), kèm số agent đang chờ người dùng.
 
-- **Chat với Bot**: gọi `bot.open` rồi mở agent bằng `navigation.openAgent`. Client không có `navigation` thì báo lỗi kèm đường dẫn thư mục.
+- **Chat với Bot**: gọi `bot.open` rồi mở agent bằng `navigation.openAgent`. Các gợi ý **Thử nhắn** gọi `bot.open` kèm `prompt`: câu gợi ý được gửi cho Bot như tin nhắn của người dùng. Client không có `navigation` thì báo lỗi kèm đường dẫn thư mục.
 - **Bắt đầu lại**: `bot.clear` archive mọi Bot đang sống; memory giữ nguyên, lần chat sau tạo agent mới đọc lại memory. Thay cho `/clear` của Alp vì plugin không chặn được lệnh trong composer của agent.
 - **Cần bạn**: agent trên host đang chờ người dùng (`requiresAttention` hoặc còn yêu cầu quyền), bỏ Bot, agent nền, agent nội bộ và đã archive. **Worker của Bot**: agent có label cha là một Bot, kể cả Bot đã bắt đầu lại. Cả hai do `botStatus` dựng ở server, sắp theo chờ duyệt → lỗi → xong chưa xem → đang chạy → rảnh, mới trước. Màn tự tải lại mỗi 5 giây.
 - Danh sách chỉ gồm host đang xem. Bot vẫn đọc được host khác qua `list_hosts` và `serverId` khi người dùng hỏi.

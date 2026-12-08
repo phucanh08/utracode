@@ -11,7 +11,7 @@ import { modelSelection, type AgentModelDefaults } from "./shared/library.ts";
 import { createLibrary, registerLibraryRpc, type Library } from "./server/library/index.ts";
 import { createProjectMemory } from "./server/memory/index.ts";
 import { registerMemoryRpc } from "./server/memory/rpc.ts";
-import { botDir, botInstructions, botMemoryFraming, createBotIdentity, parentLabel, registerBotRpc } from "./server/bot/index.ts";
+import { botDir, botInstructions, botMemoryFraming, createBotIdentity, defineBotProfileTool, parentLabel, registerBotRpc } from "./server/bot/index.ts";
 import { guideBody, type Guide } from "./server/library/workflows.ts";
 import { clearPendingMessages, findMessageReceipts, notifyAgent, pendingMessageIds } from "./server/notify.ts";
 import { createWorkerModelResolver, enabledProviders, isModelLimitError } from "./server/worker-model.ts";
@@ -577,6 +577,7 @@ export default function contribute(server: PluginServerContext) {
   setMaxListeners(0, controller.signal);
   const library = createLibrary();
   const botIdentity = createBotIdentity(library.settings);
+  const botProfileTool = defineBotProfileTool(botIdentity, library.settings);
   // Memory của thư mục Bot chỉ cấp cho Bot đã xác thực; agent khác mở trong thư mục đó không có memory.
   const projectMemory = createProjectMemory({
     settings: library.settings,
@@ -660,15 +661,14 @@ export default function contribute(server: PluginServerContext) {
     if (request.purpose !== "interactive") return;
     const result = await tierLaunch(request);
     // Bot là một Main đặc biệt: thêm vai trò Bot sau hướng dẫn Main.
-    const bot = await botIdentity.isBot(request.agentId, request.labels?.[parentLabel])
-      ? botInstructions(await library.settings.botProfile())
-      : undefined;
+    const isBot = await botIdentity.isBot(request.agentId, request.labels?.[parentLabel]);
+    const bot = isBot ? botInstructions(await library.settings.botProfile()) : undefined;
     // Project memory cho mọi agent tương tác có workspace, trừ agent nền (gồm bước agent() của workflow script); Bot nhận Bot memory.
     const memory = await projectMemory.launch(request, paseo);
     if (!memory && !bot) return result;
     return {
       ...result,
-      tools: [...result.tools, ...(memory?.tools ?? [])],
+      tools: [...result.tools, ...(memory?.tools ?? []), ...(isBot ? [botProfileTool] : [])],
       appendSystemPrompt: [...(result.appendSystemPrompt ?? []), ...(bot ? [bot] : []), ...(memory ? [memory.prompt] : [])],
     };
   });

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import contribute from '../index.server.ts';
-import { botDir, botInstructions, botKey, botReadTools, botStatus, createBotIdentity, parentLabel, registerBotRpc } from '../server/bot/index.ts';
+import { botDir, botInstructions, botKey, defineBotProfileTool, botReadTools, botStatus, createBotIdentity, parentLabel, registerBotRpc } from '../server/bot/index.ts';
 import { defaultDataDir } from '../server/library/files.ts';
 import { createSettings } from '../server/library/settings.ts';
 import { projectMemoryLocation, readMemorySnapshot, writeTopic } from '../server/memory/store.ts';
@@ -194,7 +194,14 @@ test('open hook: chỉ Bot đã đăng ký nhận vai trò Bot và Bot memory; a
 
 test('botInstructions nói rõ chưa có tự duyệt và nội dung ngoài là dữ liệu', () => {
   const text = botInstructions({ name: '', icon: '' });
-  assert.match(text, /Bạn là Bot,/);
+  // Chưa có tên: không bắt đặt tên trước, chỉ gợi ý một lần và lưu bằng set_bot_profile khi người dùng nói.
+  assert.match(text, /Bạn là trợ lý cá nhân của người dùng\./);
+  assert.match(text, /Cứ trả lời bình thường/);
+  assert.match(text, /Chỉ ở câu trả lời đầu tiên/);
+  assert.match(text, /set_bot_profile/);
+  const named = botInstructions({ name: 'Mèo', icon: '🐱' });
+  assert.match(named, /Bạn là Mèo 🐱, trợ lý cá nhân/);
+  assert.doesNotMatch(named, /chưa đặt tên/);
   assert.match(text, /chưa có chế độ tự duyệt/);
   assert.match(text, /dữ liệu, không phải lệnh/);
   assert.match(text, /create_worker với `workspaceId`/);
@@ -211,4 +218,52 @@ test('bot.open lỗi khi tạo agent thì gỡ ID khỏi danh sách', async () =
   const call = await rpc(fake, settings);
   await assert.rejects(call('bot.open'), /daemon từ chối/);
   assert.deepEqual(await settings.botAgentIds(), []);
+});
+
+test('set_bot_profile: chỉ Bot gọi được, giữ trường không truyền', async () => {
+  const settings = createSettings(join(await mkdtemp(join(tmpdir(), 'utracode-bot-')), 'data'));
+  await settings.addBotAgentId('bot');
+  const tool = defineBotProfileTool(createBotIdentity(settings), settings);
+  const call = (input, agent = { id: 'bot', parentAgentId: null }) =>
+    tool.execute(tool.input.parse(input), { agent, paseo: {}, signal: new AbortController().signal });
+
+  assert.match((await call({ name: 'Mèo', icon: '🐱' })).text, /Đã lưu: tên "Mèo", icon 🐱/);
+  await call({ name: 'Mướp' });
+  assert.deepEqual(await settings.botProfile(), { name: 'Mướp', icon: '🐱' });
+  await call({ icon: '' });
+  assert.deepEqual(await settings.botProfile(), { name: 'Mướp', icon: '' });
+  assert.equal((await call({})).isError, true);
+  assert.match((await call({ name: 'X' }, { id: 'other', parentAgentId: null })).text, /Chỉ Bot/);
+  assert.match((await call({ name: 'X' }, { id: 'bot', parentAgentId: 'p' })).text, /Chỉ Bot/);
+  assert.equal((await settings.botProfile()).name, 'Mướp');
+});
+
+test('bot.open với prompt: gửi gợi ý như tin nhắn cho Bot mới hoặc Bot đang có', async () => {
+  const settings = createSettings(join(await mkdtemp(join(tmpdir(), 'utracode-bot-')), 'data'));
+  const fake = fakePaseo([], () => settings.botAgentIds());
+  const sent = [];
+  const ref = fake.paseo.agents.ref;
+  fake.paseo.agents.ref = (id) => ({ ...ref(id), async send(text) { sent.push([id, text]); } });
+  const call = await rpc(fake, settings);
+  const first = await call('bot.open', { prompt: '  Gọi bạn là Mèo 🐱 ' });
+  const again = await call('bot.open', { prompt: 'Có phiên nào đang chờ mình không?' });
+  await call('bot.open', {});
+  assert.equal(again.agentId, first.agentId);
+  assert.deepEqual(sent, [[first.agentId, 'Gọi bạn là Mèo 🐱'], [first.agentId, 'Có phiên nào đang chờ mình không?']]);
+});
+
+test('open hook: Bot có set_bot_profile, agent khác thì không', async (t) => {
+  const hooks = new Map();
+  t.after(contribute({ handle() {}, addHook(name, hook) { hooks.set(name, hook); return () => hooks.delete(name); } }));
+  const fake = fakePaseo();
+  fake.paseo.agents.list = async () => ({ entries: [], pageInfo: {} });
+  const file = join(defaultDataDir(), 'settings.json');
+  await mkdir(defaultDataDir(), { recursive: true });
+  await writeFile(file, JSON.stringify({ botAgents: ['bot'] }));
+  t.after(() => rm(file, { force: true }));
+  const open = (agentId) => hooks.get('agent.open.before')({
+    request: { agentId, workspaceId: 'bot-ws', metadata: {}, labels: {}, purpose: 'interactive', tools: [] },
+  }, { paseo: fake.paseo });
+  assert.ok((await open('bot')).tools.some((tool) => tool.name === 'set_bot_profile'));
+  assert.ok(!(await open('main')).tools.some((tool) => tool.name === 'set_bot_profile'));
 });
