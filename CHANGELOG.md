@@ -4,6 +4,10 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Repo chưa gắn 
 
 ## [Unreleased]
 
+### Added — `feat/bot-memory`
+
+- Project memory: `.utracode/memory/` ở root checkout, mọi agent tương tác có workspace nhận ghi chú và header topic trong prompt, đọc/ghi qua `list/read/write/delete_project_memory`; plugin tự sinh mục lục trong `MEMORY.md`; tắt bằng `projectMemory: false` trong cài đặt host.
+
 ### Added — `/docs-migrate`
 
 - Mode `migrate` của `update-documentation` và slash command `/docs-migrate`: chuyển docs repo cũ sang bộ khung AGENTS.md/CLAUDE.md/docs/decisions qua bảng ánh xạ cũ→mới; xoá hoặc gộp tệp cũ chỉ sau `[CẦN QUYẾT ĐỊNH]`.

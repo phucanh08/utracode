@@ -143,3 +143,95 @@ test('buildMemoryPrompt: ghi chú, header topic có giới hạn, không có th�
   assert.match(prompt, /…và 2 topic nữa/);
   assert.match(buildMemoryPrompt({ title: 'M', intro: 'i', dir: '/d', snapshot: { notes: null, topics: [] } }), /chưa có topic nào/);
 });
+
+import contribute from '../index.server.ts';
+import { defaultDataDir } from '../server/library/files.ts';
+import { workerDepthKey } from '../shared/profiles.ts';
+import { rm } from 'node:fs/promises';
+
+function openHook(t) {
+  const hooks = new Map();
+  t.after(contribute({
+    handle() {},
+    addHook(name, hook) {
+      hooks.set(name, hook);
+      return () => hooks.delete(name);
+    },
+  }));
+  return hooks.get('agent.open.before');
+}
+
+const fakePaseo = (roots) => ({
+  agents: { async list() { return { entries: [], pageInfo: {} }; } },
+  workspaces: { ref: (id) => ({ async refresh() { return roots[id] ? { projectRootPath: roots[id] } : null; } }) },
+});
+const memoryTools = ['list_project_memory', 'read_project_memory', 'write_project_memory', 'delete_project_memory'];
+
+test('open hook: thêm project memory cho Main và Worker, bỏ agent nền, theo toggle host', async (t) => {
+  const open = openHook(t);
+  const location = await project();
+  await writeTopic(location, 'lint.md', { meta: meta(), body: 'thân bí mật' });
+  const paseo = fakePaseo({ ws: location.root });
+  const run = (fields = {}) => open({ request: { workspaceId: 'ws', metadata: {}, purpose: 'interactive', tools: [], ...fields } }, { paseo });
+
+  const main = await run();
+  const prompt = main.appendSystemPrompt.at(-1);
+  assert.match(prompt, /^# Project memory/);
+  assert.match(prompt, /- lint\.md \| Lint: Luôn chạy lint/);
+  assert.doesNotMatch(prompt, /thân bí mật/);
+  assert.ok(main.appendSystemPrompt.length >= 2, 'giữ chỉ dẫn Main');
+  for (const name of [...memoryTools, 'create_worker']) assert.ok(main.tools.some((tool) => tool.name === name), name);
+
+  const worker = await run({ metadata: { [workerDepthKey]: 1 } });
+  assert.match(worker.appendSystemPrompt.at(-1), /^# Project memory/);
+
+  for (const fields of [{ background: true }, { workspaceId: 'other' }, { workspaceId: null }]) {
+    const opened = await run(fields);
+    assert.ok(!opened.tools.some((tool) => memoryTools.includes(tool.name)), JSON.stringify(fields));
+  }
+  assert.equal(await run({ purpose: 'history' }), undefined);
+
+  const settings = join(defaultDataDir(), 'settings.json');
+  await mkdir(defaultDataDir(), { recursive: true });
+  await writeFile(settings, JSON.stringify({ projectMemory: false }));
+  t.after(() => rm(settings, { force: true }));
+  assert.ok(!(await run()).tools.some((tool) => memoryTools.includes(tool.name)));
+});
+
+test('tool memory ghi vào root checkout của project, nhận header trong content', async (t) => {
+  const open = openHook(t);
+  const location = await project();
+  const paseo = fakePaseo({ ws: location.root });
+  const opened = await open({ request: { workspaceId: 'ws', metadata: {}, purpose: 'interactive', tools: [] } }, { paseo });
+  const tool = (name) => opened.tools.find((entry) => entry.name === name);
+  const call = (name, input, agent = { workspaceId: 'ws', metadata: {} }) =>
+    tool(name).execute(tool(name).input.parse(input), { agent, paseo, signal: new AbortController().signal });
+
+  assert.match((await call('write_project_memory', { file: 'deploy.md', content: 'Deploy thứ Sáu.', name: 'Deploy', description: 'Lịch deploy' })).text, /Đã lưu deploy\.md/);
+  assert.match((await call('write_project_memory', { file: 'raw.md', content: '---\nname: Raw\ndescription: viết sẵn header\n---\nthân' })).text, /Đã lưu raw\.md/);
+  const both = await call('write_project_memory', { file: 'x.md', content: '---\nname: X\ndescription: d\n---\n', name: 'X' });
+  assert.equal(both.isError, true);
+  assert.equal((await call('write_project_memory', { file: 'MEMORY.md', content: 'n', name: 'x' })).isError, true);
+  await call('write_project_memory', { file: 'MEMORY.md', content: 'Ghi chú dự án.' });
+
+  const listed = (await call('list_project_memory', {})).text;
+  assert.match(listed, /Ghi chú dự án\./);
+  assert.match(listed, /deploy\.md \| Deploy: Lịch deploy/);
+  assert.match((await call('read_project_memory', { file: 'raw.md' })).text, /name: Raw/);
+  assert.match((await call('delete_project_memory', { file: 'raw.md' })).text, /Đã xoá/);
+  assert.doesNotMatch(await readFile(join(memoryDir(location), 'MEMORY.md'), 'utf8'), /raw\.md/);
+  assert.equal((await call('read_project_memory', { file: '../x.md' })).isError, true);
+  assert.match((await call('list_project_memory', {}, { workspaceId: null, metadata: {} })).text, /không có memory/);
+});
+
+test('settings: toggle project memory mặc định bật, ghi khoá này không mất khoá khác', async () => {
+  const { createSettings } = await import('../server/library/settings.ts');
+  const settings = createSettings(await mkdtemp(join(tmpdir(), 'utracode-settings-')));
+  assert.equal(await settings.projectMemoryEnabled(), true);
+  await settings.saveDisabledProviders(['codex']);
+  await settings.saveProjectMemoryEnabled(false);
+  assert.equal(await settings.projectMemoryEnabled(), false);
+  assert.deepEqual(await settings.disabledProviders(), ['codex']);
+  await settings.saveDisabledProviders([]);
+  assert.equal(await settings.projectMemoryEnabled(), false);
+});

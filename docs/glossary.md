@@ -22,4 +22,5 @@ Mỗi mục một dòng định nghĩa; chi tiết nằm ở tài liệu đượ
 | **`[CẦN QUYẾT ĐỊNH]`** | Khối cuối lượt báo Main cần người dùng quyết định; script dùng `status: "needs_decision"`. [ADR-0009](decisions/0009-can-quyet-dinh-khong-chan-cho.md). |
 | **Reference của agent** | Tệp trong `.utracode/agents/<id>/references/`, đọc theo yêu cầu qua `read_agent_reference`. [ADR-0008](decisions/0008-agent-references.md). |
 | **Provider tạm tắt** | `disabledProviders` trong cài đặt plugin. [ADR-0013](decisions/0013-provider-tam-tat.md). |
+| **Project memory** | `.utracode/memory/` ở root checkout: ghi chú và topic mọi agent của project cùng đọc qua prompt và tool `*_project_memory`. Xem [architecture.md](architecture.md#project-memory). |
 | **ADR** | Bản ghi một quyết định kiến trúc còn hiệu lực, ở [decisions/](decisions/README.md). |

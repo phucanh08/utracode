@@ -2,13 +2,14 @@ import { setMaxListeners } from "node:events";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
+import { defineAgentTool, type PluginServerContext, type PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { parse } from "yaml";
 import { z } from "zod";
 import { agentLaunchConfig } from "./server/agent-launch.ts";
 import { buildForkContext } from "./server/fork-context.ts";
 import { modelSelection, type AgentModelDefaults } from "./shared/library.ts";
 import { createLibrary, registerLibraryRpc, type Library } from "./server/library/index.ts";
+import { createProjectMemory } from "./server/memory/index.ts";
 import { guideBody, type Guide } from "./server/library/workflows.ts";
 import { clearPendingMessages, findMessageReceipts, notifyAgent, pendingMessageIds } from "./server/notify.ts";
 import { createWorkerModelResolver, enabledProviders, isModelLimitError } from "./server/worker-model.ts";
@@ -556,6 +557,7 @@ export default function contribute(server: PluginServerContext) {
   const controller = new AbortController();
   setMaxListeners(0, controller.signal);
   const library = createLibrary();
+  const projectMemory = createProjectMemory({ settings: library.settings });
   const resolveWorkerModel = createWorkerModelResolver({ disabledProviders: () => library.settings.disabledProviders() });
   const { restore, notifyParentWhenDone, runsForWorker } = createNotificationWatchers(controller.signal, resolveWorkerModel);
   registerLibraryRpc(server, library);
@@ -630,7 +632,18 @@ export default function contribute(server: PluginServerContext) {
   const removeOpenHook = server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     restore(paseo);
     if (request.purpose !== "interactive") return;
+    const result = await tierLaunch(request);
+    // Project memory cho mọi agent tương tác có workspace (Main, Worker, WorkFlow Maker, bước workflow).
+    const memory = await projectMemory.launch(request, paseo);
+    if (!memory) return result;
+    return {
+      ...result,
+      tools: [...result.tools, ...memory.tools],
+      appendSystemPrompt: [...(result.appendSystemPrompt ?? []), memory.prompt],
+    };
+  });
 
+  async function tierLaunch(request: PluginSessionOpenRequest) {
     const disabledNotice = providerNotice(await library.settings.disabledProviders().catch(() => []));
     const tools = [...request.tools, readWorkflow, readAgentReference];
     if (request.workspaceId && canRunWorkflow(request.metadata)) tools.push(runWorkflow, readWorkflowResult);
@@ -656,7 +669,7 @@ export default function contribute(server: PluginServerContext) {
       appendSystemPrompt: [...(request.appendSystemPrompt ?? []), instructions, ...(disabledNotice ? [disabledNotice] : [])],
       tools: canDelegate ? [...tools, createWorker] : tools,
     };
-  });
+  }
 
   return () => {
     controller.abort();

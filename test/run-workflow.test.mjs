@@ -107,7 +107,7 @@ function fakePaseo({
     workspaces: {
       ref(id) {
         assert.equal(id, workspaceId);
-        return { agents: {
+        return { async refresh() { return null; }, agents: {
           async create(request) {
             const child = { request, waits: 0, refreshes: 0, retries: [], archives: 0 };
             children.push(child);

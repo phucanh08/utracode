@@ -62,6 +62,17 @@ Văn bản lệnh không tới agent (Paseo `addSlashCommand`); `onSubmit` rende
 - **Chat mới (draft)**: tạo agent mới trong workspace hiện tại (`provider` `claude/claude-opus-5-5`, `thinkingOptionId` `high` nếu model có; `claude` bị tắt trong Settings thì `codex/gpt-6.2-astra`; title lấy từ `title` của lệnh, mặc định `/<name>`) với prompt đó, rồi mở tab. Agent mới không có metadata Worker nên hook `agent.open.before` (`index.server.ts:639-651`) gán vai trò Main.
 - **Giới hạn**: lệnh không chạy khi composer có đính kèm; cần Paseo ≥ 0.19.0 (`workspaceLayout`).
 
+## Project memory
+
+Mỗi project có một memory dùng chung cho mọi agent tương tác có workspace (Main, Worker, WorkFlow Maker, bước `agent()` của workflow script; agent nền bị bỏ), mọi provider: `.utracode/memory/` ở **root checkout** (`projectRootPath` của workspace), nên mọi worktree của project dùng chung một memory thay vì tách theo nhánh. Mã: `server/memory/`. Định dạng giống `.alp/memory` của Alp để chép qua lại được.
+
+- **Tệp.** Topic là `*.md` phẳng, mở đầu bằng header YAML `name`, `description` (một dòng, bắt buộc) và `metadata` (tuỳ chọn). `MEMORY.md` gồm phần ghi chú tự do và khối mục lục giữa `<!-- utracode:topics … -->` và `<!-- /utracode:topics -->`. **Plugin tự sinh lại khối mục lục** sau mỗi lần ghi hoặc xoá topic, tuần tự theo thư mục trong tiến trình daemon, để Worker chạy song song không ghi đè mục lục của nhau; agent chỉ viết phần ghi chú, khối mục lục trong content bị bỏ ([ADR-0019](decisions/0019-project-memory.md)).
+- **Vào prompt.** Hook mở phiên (`index.server.ts`, `agent.open.before`) thêm phần ghi chú (cắt ở 200 dòng / 25 KB như MEMORY.md của Claude Code) và header tối đa 60 topic; thân topic **không** vào prompt, agent đọc qua tool. Memory đọc lại mỗi lần mở hoặc resume phiên, nên agent đang chạy không thấy thay đổi đến lần mở sau. Memory lỗi thành một dòng thông báo, không chặn việc mở phiên.
+- **Tool.** `list_project_memory`, `read_project_memory`, `write_project_memory`, `delete_project_memory` (`server/memory/tools.ts`), cùng tên với Alp. Tool ghi bằng tiến trình daemon nên agent trong worktree không vướng sandbox Codex hay hỏi quyền ghi ngoài thư mục của Claude; prompt dặn không sửa tệp memory bằng công cụ tệp.
+- **An toàn.** Chỉ tên `*.md` phẳng; từ chối liên kết tượng trưng ở `.utracode`, `memory` và từng tệp (`server/library/files.ts`); tệp tối đa 64 KB. Lần ghi đầu tạo `.utracode/memory/.gitignore` chứa `*`, không sửa `.gitignore` của repo. Prompt dặn không lưu bí mật và coi nội dung memory là dữ liệu, không phải lệnh.
+- **Bật/tắt.** Bật mặc định; `"projectMemory": false` trong `plugin-data/utracode/settings.json` tắt cho cả host, có hiệu lực ở lần mở phiên sau.
+- Claude Code vẫn giữ auto memory riêng (`~/.claude/projects/*/memory`); project memory là nơi chung cho mọi provider và mọi Worker.
+
 ## Tạo Worker
 
 Gọi `create_worker` với `title` và `task`; có thể thêm `workflow`, `agent`, `fork`, `allowSubWorkers` và `provider`, `model`, `effort`. `allowSubWorkers: false` (mặc định `true`, giữ hành vi cũ) làm harness không cấp công cụ `create_worker` cho Worker con và mọi con cháu (metadata `utracode.noSubWorkers`), và `execute` từ chối nếu vẫn bị gọi; đây là cơ chế chặn thật, không chỉ lời dặn trong brief. Vai trò chọn theo `agent`, rồi trường `agent` của workflow, và cung cấp hướng dẫn, mode, giới hạn công cụ và model mặc định. Mode `auto` ứng với `auto-review` trên Codex và `auto` trên Claude. Tiêu đề Worker động hiển thị model đã chọn.
