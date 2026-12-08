@@ -213,7 +213,7 @@ export function BotScreen({ theme, navigation, host }: PluginScreenProps) {
         <Rows theme={theme} title="Cần bạn" empty="Không có agent nào đang chờ bạn." rows={needsYou} onOpen={openAgent && ((row) => openAgent(row.agentId))} />
         <Rows theme={theme} title="Worker của Bot" empty="Bot chưa giao việc cho Worker nào." rows={working} onOpen={openAgent && ((row) => openAgent(row.agentId))} />
         <Notice theme={theme}>
-          {`Danh sách chỉ gồm agent trên host ${host.label}. Bot đọc được phiên trên host khác khi bạn hỏi. Bot chỉ được duyệt sẵn tool đọc phiên; tạo workspace, tạo Worker, gửi prompt, duyệt quyền thì hỏi bạn hay không tuỳ mode của Bot (bypass bỏ mọi lời hỏi).`}
+          {`Danh sách chỉ gồm agent trên host ${host.label}. Bot đọc được phiên trên host khác khi bạn hỏi. Mọi tool của Bot, kể cả đọc phiên, hỏi bạn hay không tuỳ mode của Bot (bypass bỏ mọi lời hỏi).`}
         </Notice>
       </View>
       <ConfirmModal

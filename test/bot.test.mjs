@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import contribute from '../index.server.ts';
-import { botDir, botInstructions, botKey, defineBotProfileTool, botReadTools, botStatus, createBotIdentity, parentLabel, registerBotRpc } from '../server/bot/index.ts';
+import { botDir, botInstructions, botKey, defineBotProfileTool, botStatus, createBotIdentity, parentLabel, registerBotRpc } from '../server/bot/index.ts';
 import { defaultDataDir } from '../server/library/files.ts';
 import { createSettings } from '../server/library/settings.ts';
 import { projectMemoryLocation, readMemorySnapshot, writeTopic } from '../server/memory/store.ts';
@@ -100,7 +100,7 @@ test('botStatus: Needs you và Working, bỏ Bot, agent nền, đã archive', as
   assert.deepEqual(status.working.map((row) => [row.agentId, row.state]), [['w2', 'finished'], ['w1', 'running']]);
 });
 
-test('bot.open tạo Bot một lần trong thư mục Bot, có toolPolicy chỉ gồm tool đọc; bot.clear archive và giữ memory', async () => {
+test('bot.open tạo Bot một lần trong thư mục Bot, không kèm toolPolicy; bot.clear archive và giữ memory', async () => {
   const settings = createSettings(join(await mkdtemp(join(tmpdir(), 'utracode-bot-')), 'data'));
   // Agent tự gắn metadata Bot không được bot.open trả về hay bot.clear archive.
   const fake = fakePaseo([snapshot('forged', { metadata: { [botKey]: true } })], () => settings.botAgentIds());
@@ -118,8 +118,9 @@ test('bot.open tạo Bot một lần trong thư mục Bot, có toolPolicy chỉ 
   assert.equal(options.registeredBeforeCreate, true, 'ID ghi vào danh sách trước khi tạo để hook mở phiên nhận ra Bot');
   assert.deepEqual(options.metadata, { [botKey]: true });
   assert.equal(options.title, 'Mèo');
-  assert.deepEqual(options.config.toolPolicy.preapproved.map(({ server, tool }) => `${server}/${tool}`), botReadTools.map((tool) => `paseo/${tool}`));
-  for (const tool of ['create_agent', 'send_agent_prompt', 'respond_to_permission', 'create_workspace']) assert.ok(!botReadTools.includes(tool));
+  // Daemon Paseo 0.19.2 từ chối toolPolicy trỏ tới server `paseo` dựng sẵn ("requires MCP server 'paseo' in the same agent request").
+  assert.equal(options.config.toolPolicy, undefined);
+  assert.equal(options.config.mcpServers, undefined);
   assert.deepEqual(await call('bot.open'), { agentId: first.agentId, created: false });
 
   const status = await call('bot.status');

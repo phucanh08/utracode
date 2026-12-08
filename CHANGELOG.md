@@ -7,7 +7,7 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Bản phát hành
 ### Added — `feat/bot-memory` (release `v0.2.0`, 2026-12-08)
 
 - `scripts/build-release.sh` đóng gói `dist/utracode.zip`; `scripts/install.sh` và `scripts/install.ps1` (trước chỉ có trên release) nay nằm trong repo.
-- Bot: bấm dòng **Bot** trên sidebar mở thẳng chat với Bot; nút cuối dòng mở trang Bot (chào và gợi ý **Thử nhắn**, không bắt nhập tên; Bot lưu tên/emoji qua `set_bot_profile` khi người dùng nói trong chat; chat, bắt đầu lại giữ memory, danh sách Cần bạn và Worker của Bot); Bot là Main đặc biệt có Bot memory riêng và chỉ duyệt sẵn tool đọc của Paseo.
+- Bot: bấm dòng **Bot** trên sidebar mở thẳng chat với Bot; nút cuối dòng mở trang Bot (chào và gợi ý **Thử nhắn**, không bắt nhập tên; Bot lưu tên/emoji qua `set_bot_profile` khi người dùng nói trong chat; chat, bắt đầu lại giữ memory, danh sách Cần bạn và Worker của Bot); Bot là Main đặc biệt có Bot memory riêng; mọi tool của Bot hỏi quyền theo mode (Paseo 0.19.x không cho plugin duyệt sẵn tool của server `paseo`).
 - `create_worker` nhận `workspaceId` (chỉ Bot) để giao việc cho Worker UtraCode ở project khác trên cùng host.
 - Project memory: `.utracode/memory/` ở root checkout, mọi agent tương tác có workspace nhận ghi chú và header topic trong prompt, đọc/ghi qua `list/read/write/delete_project_memory`; plugin tự sinh mục lục trong `MEMORY.md`; tab **Memory** trong Settings để bật/tắt cho host và sửa ghi chú, topic của từng project.
 
