@@ -1,10 +1,10 @@
 # Changelog
 
-Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Bản phát hành là GitHub release theo tag (`v0.1.0` ở `f61d90b`, `v0.2.0` ở nhánh `feat/bot-memory`); `package.json` vẫn ở `0.0.0`. Các thay đổi gom theo pull request đã merge vào `main`. Nội dung tóm từ `git log`.
+Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Bản phát hành là GitHub release theo tag (`v0.1.0` ở `f61d90b`, `v0.2.0`, `v0.2.1` ở nhánh `feat/bot-memory`; `v0.2.0` không mở được Bot, dùng `v0.2.1`); `package.json` vẫn ở `0.0.0`. Các thay đổi gom theo pull request đã merge vào `main`. Nội dung tóm từ `git log`.
 
 ## [Unreleased]
 
-### Added — `feat/bot-memory` (release `v0.2.0`, 2026-12-08)
+### Added — `feat/bot-memory` (release `v0.2.1`, 2026-12-08)
 
 - `scripts/build-release.sh` đóng gói `dist/utracode.zip`; `scripts/install.sh` và `scripts/install.ps1` (trước chỉ có trên release) nay nằm trong repo.
 - Bot: bấm dòng **Bot** trên sidebar mở thẳng chat với Bot; nút cuối dòng mở trang Bot (chào và gợi ý **Thử nhắn**, không bắt nhập tên; Bot lưu tên/emoji qua `set_bot_profile` khi người dùng nói trong chat; chat, bắt đầu lại giữ memory, danh sách Cần bạn và Worker của Bot); Bot là Main đặc biệt có Bot memory riêng; mọi tool của Bot hỏi quyền theo mode (Paseo 0.19.x không cho plugin duyệt sẵn tool của server `paseo`).

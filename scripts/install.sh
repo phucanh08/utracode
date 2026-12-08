@@ -2,10 +2,10 @@
 set -eu
 command -v paseo >/dev/null || { echo 'Cần cài Paseo >=0.19.0.' >&2; exit 1; }
 base="$HOME/.local/share/paseo-plugins"
-d="$base/v0.2.0"
+d="$base/v0.2.1"
 z=$(mktemp)
 trap 'rm -f "$z"' EXIT
-curl -fsSL https://github.com/phucanh08/utracode/releases/download/v0.2.0/utracode.zip -o "$z"
+curl -fsSL https://github.com/phucanh08/utracode/releases/download/v0.2.1/utracode.zip -o "$z"
 # Đã có plugin utracode: bản do script này cài (nằm dưới $base) thì gỡ để cài lại; bản khác (vd. cài từ repo) thì dừng.
 if cur=$(paseo plugin ls utracode --json 2>/dev/null); then
   if printf '%s' "$cur" | grep -qF "\"path\": \"$base/"; then
