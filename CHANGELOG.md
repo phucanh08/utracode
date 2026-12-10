@@ -6,10 +6,15 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Bản phát hành
 
 ### Added — `feat/bot-memory` (release `v0.2.1`, 2026-12-08)
 
-- `scripts/build-release.sh` đóng gói `dist/utracode.zip`; `scripts/install.sh` và `scripts/install.ps1` (trước chỉ có trên release) nay nằm trong repo.
+- `scripts/install.sh` và `scripts/install.ps1` (trước chỉ có trên release) nay nằm trong repo.
 - Bot: bấm dòng **Bot** trên sidebar mở thẳng chat với Bot; nút cuối dòng mở trang Bot (chào và gợi ý **Thử nhắn**, không bắt nhập tên; Bot lưu tên/emoji qua `set_bot_profile` khi người dùng nói trong chat; chat, bắt đầu lại giữ memory, danh sách Cần bạn và Worker của Bot); Bot là Main đặc biệt có Bot memory riêng; mọi tool của Bot hỏi quyền theo mode (Paseo 0.19.x không cho plugin duyệt sẵn tool của server `paseo`).
 - `create_worker` nhận `workspaceId` (chỉ Bot) để giao việc cho Worker UtraCode ở project khác trên cùng host.
 - Project memory: `.utracode/memory/` ở root checkout, mọi agent tương tác có workspace nhận ghi chú và header topic trong prompt, đọc/ghi qua `list/read/write/delete_project_memory`; plugin tự sinh mục lục trong `MEMORY.md`; tab **Memory** trong Settings để bật/tắt cho host và sửa ghi chú, topic của từng project.
+
+### Fixed — `fix/release-build`
+
+- Release `v0.1.0` cài xong nhưng plugin không load (`The argument 'filename' must be ... Received undefined`): zip cũ build bằng bun, chứa `createRequire(import.meta.url)`. Thêm `npm run build:release` (esbuild, chặn bundle dùng `import.meta`) và build lại `utracode.zip`.
+- `install.sh` chạy lại được: bản do script cài thì gỡ rồi cài lại; plugin `utracode` cài từ nguồn khác (vd. repo) thì dừng và hướng dẫn gỡ thay vì báo lỗi trùng ID của Paseo.
 
 ### Added — `/docs-migrate`
 
