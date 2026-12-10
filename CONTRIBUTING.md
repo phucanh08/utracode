@@ -39,9 +39,9 @@ Sau khi sửa, chạy `npm run sync:agents`, `npm test` và `npm run typecheck`.
 
 Tạo `.utracode/commands/<name>.md` (tên lệnh = tên tệp, `[a-z0-9-]`). Frontmatter: `description` (bắt buộc), `argumentHint` (bắt buộc, `""` được), `argumentDefault` và `title` (tuỳ chọn); thân tệp là prompt mẫu, `$ARGUMENTS` được thay bằng args. Chạy `npm run sync:agents` (sinh `shared/commands.generated.ts`; báo lỗi khi thiếu trường, tên sai hoặc trùng), thêm test nếu prompt có hợp đồng riêng, commit nguồn và tệp sinh cùng nhau. Cơ chế chạy lệnh: [docs/architecture.md](docs/architecture.md#slash-command).
 
-## Build bản phát hành
+## Đóng gói release
 
-`scripts/build-release.sh` (cần `bun`) chạy `sync:agents`, bundle `index.server.ts` và `index.client.tsx` vào `dist/utracode/` rồi nén `dist/utracode.zip`, đúng định dạng `scripts/install.sh` tải về. Module Paseo cấp sẵn (`@getpaseo/plugin/server`, `@getpaseo/plugin/client*`, `zod` phía server, React, React Native, React Query) để ngoài bundle. Bộ nạp plugin của Paseo 0.19.x không có `import.meta.url`, nên script thay `createRequire(import.meta.url)` mà Bun chèn bằng import ESM và dừng nếu bundle cần module khác `process`, `buffer`. Cài bản build cục bộ: `paseo plugin install <thư mục>/utracode`, cập nhật sau đó bằng `paseo plugin reload utracode`. Phát hành: đổi phiên bản ghi cứng trong `scripts/install.sh` và `scripts/install.ps1` (giữ `install.ps1` chỉ ASCII vì PowerShell 5.1 đọc asset theo ISO-8859-1), rồi tạo GitHub release theo tag đó với ba asset `utracode.zip`, `install.sh`, `install.ps1`.
+`npm run build:release` chạy `sync:agents` rồi build `index.server.ts` và `index.client.tsx` bằng esbuild (cùng phiên bản Paseo dùng) vào `dist/utracode/`, nén thành `dist/utracode.zip`. Cài bản build cục bộ: `paseo plugin install <thư mục>/utracode`, cập nhật sau đó bằng `paseo plugin reload utracode`. Phát hành: đổi phiên bản ghi cứng trong `scripts/install.sh` và `scripts/install.ps1` (giữ `install.ps1` chỉ ASCII vì PowerShell 5.1 đọc asset theo ISO-8859-1), rồi tạo GitHub release theo tag đó với ba asset `utracode.zip`, `install.sh`, `install.ps1`. Không đóng gói bằng `bun build`: Paseo build lại entry sang CommonJS nên `import.meta.url` thành `undefined`, plugin load lỗi; script build tự chặn bundle còn `import.meta`.
 
 ## Nhánh, commit và PR
 
