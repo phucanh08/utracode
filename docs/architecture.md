@@ -13,7 +13,7 @@ Thuật ngữ: [glossary.md](glossary.md). Workflow, agent đi kèm và quy ư�
 
 ## Tuỳ chỉnh workflow và agent
 
-Màn **Settings → Plugins → UtraCode** có ba tab: **Workflows**, **Agents** và **Memory** ([Project memory](#project-memory)). **Workflows** và **Agents** liệt kê, xem, tạo, sửa và xoá workflow và agent chuyên trách của plugin. Trên màn rộng, danh sách nằm cạnh form chi tiết; trên điện thoại hoặc cửa sổ hẹp, bấm một mục để mở form và dùng nút quay lại để về danh sách.
+Màn **Settings → Plugins → UtraCode** có bốn tab: **Workflows**, **Agents**, **Memory** ([Project memory](#project-memory)) và **Tự chạy tiếp** ([mục riêng](#tự-chạy-tiếp)). **Workflows** và **Agents** liệt kê, xem, tạo, sửa và xoá workflow và agent chuyên trách của plugin. Trên màn rộng, danh sách nằm cạnh form chi tiết; trên điện thoại hoặc cửa sổ hẹp, bấm một mục để mở form và dùng nút quay lại để về danh sách.
 
 - **Workflows** quản lý workflow hướng dẫn (mô tả, agent lead, team, nội dung Markdown) và workflow script. Script được kiểm tra bằng cùng bộ kiểm tra `meta` mà `run_workflow` dùng trước khi lưu. Agent lead và member phải là agent có trên host.
 - **Agents** quản lý ID, tên hiển thị, ghi chú, mode (`default`, `auto`, `bypass`), provider/model/effort mặc định, `tools`, danh sách công cụ bị cấm và system prompt (mỗi công cụ một dòng), cùng khối **Provider tạm tắt**. ID `worker` dùng riêng cho Worker động. Khi host còn profile do plugin cài trước đây, tab hiện nút **Gỡ profile UtraCode cũ khỏi host**. Một profile chỉ bị gỡ khi ID thuộc tập agent của plugin (bản đi kèm, bản tuỳ chỉnh, `workflow-maker`, cùng `worker`, `utracode-worker`, `utracode-lead`) và system prompt mang dấu hiệu do plugin sinh ra (bắt đầu bằng tiêu đề cùng đoạn mở đầu của prompt định nghĩa, hoặc chứa đoạn handoff của plugin). Profile trùng ID nhưng prompt khác được giữ nguyên và tab ghi rõ lý do.
@@ -59,7 +59,7 @@ Văn bản lệnh không tới agent (Paseo `addSlashCommand`); `onSubmit` rende
 
 - **Đăng ký `context: "workspace"` một lần mỗi lệnh.** Paseo ẩn lệnh `agent` trong draft, còn lệnh `workspace` hiện ở cả draft lẫn chat có agent (nguồn Paseo: `plugins/client-slash-commands/index.ts`, bản 0.19.x).
 - **Chat có agent** (tab `paseo/agent` đang focus trong `workspaceLayout.get()`): gửi prompt cho chính agent đó (Main). `PluginComposer` không có agent id nên phải đọc từ layout.
-- **Chat mới (draft)**: tạo agent mới trong workspace hiện tại (`provider` `claude/claude-opus-5-5`, `thinkingOptionId` `high` nếu model có; `claude` bị tắt trong Settings thì `codex/gpt-6.2-astra`; title lấy từ `title` của lệnh, mặc định `/<name>`) với prompt đó, rồi mở tab. Agent mới không có metadata Worker nên hook `agent.open.before` (`index.server.ts:639-651`) gán vai trò Main.
+- **Chat mới (draft)**: tạo agent mới trong workspace hiện tại (`provider` `claude/claude-opus-5-5`, `thinkingOptionId` `high` nếu model có; `claude` bị tắt trong Settings thì `codex/gpt-6.2-astra`; title lấy từ `title` của lệnh, mặc định `/<name>`) với prompt đó, rồi mở tab. Agent mới không có metadata Worker nên hook `agent.open.before` (`tierLaunch`, `index.server.ts`) gán vai trò Main.
 - **Giới hạn**: lệnh không chạy khi composer có đính kèm; cần Paseo ≥ 0.19.0 (`workspaceLayout`).
 
 ## Project memory
@@ -73,6 +73,28 @@ Mỗi project có một memory dùng chung cho mọi agent tương tác có work
 - **An toàn.** Từ chối liên kết tượng trưng có sẵn ở `.utracode`, `memory` và từng tệp (`server/library/files.ts`); kiểm và ghi là hai bước nên tiến trình khác thay thư mục đúng lúc vẫn có thể lách ([ADR-0019](decisions/0019-project-memory.md)). Lần ghi đầu tạo `.utracode/memory/.gitignore` chứa `*`, không sửa `.gitignore` của repo; một `.gitignore` có sẵn trong thư mục memory được giữ nguyên, kể cả khi nó không bỏ qua tệp nào. Prompt dặn không lưu bí mật và coi nội dung memory là dữ liệu, không phải lệnh.
 - **Bật/tắt và xem.** Bật mặc định. Tab **Memory** trong Settings → Plugins → UtraCode có công tắc cho cả host (lưu `"projectMemory": false` trong `plugin-data/utracode/settings.json`, có hiệu lực ở lần mở phiên sau) và cho chọn project để sửa ghi chú, tạo, sửa, xoá topic (`client/memory-settings.tsx`, RPC ở `server/memory/rpc.ts`); form tạo mới từ chối tên topic đã có. Tab vẫn xem và sửa được khi memory đang tắt.
 - Claude Code vẫn giữ auto memory riêng (`~/.claude/projects/*/memory`); project memory là nơi chung cho mọi provider và mọi Worker.
+
+## Tự chạy tiếp
+
+Khi lượt của một Main hoặc Bot dừng vì hết giới hạn sử dụng (5 giờ, tuần) hoặc API lỗi tạm thời, plugin nhắn agent đó làm tiếp. Gồm cả lượt do heartbeat hoặc schedule khởi động. Mã: `server/auto-resume/`; lý do thiết kế: [ADR-0021](decisions/0021-tu-chay-tiep.md).
+
+- **Phạm vi.** Agent có workspace, không chạy nền, không có agent cha, không có tầng Worker, không phải WorkFlow Maker. Worker dừng thì Main nhận tin báo lỗi như thường và tự quyết định; tin tiếp tục của Main nhắc gửi tiếp cho Worker đó.
+- **Phân loại.** Hook chỉ có câu lỗi, nên `classify.ts` đọc chữ: *limit* (kèm giờ mở lại nếu câu có), *transient* (5xx, 408, 429 ngắn hạn, quá tải, mạng), còn lại không xử lý (xác thực, yêu cầu sai, hết tiền, lượt bị huỷ, prompt quá dài). Câu lạ rơi vào nhóm cuối. `isModelLimitError` (`server/worker-model.ts`) dùng chung phần nhận câu limit.
+- **Giờ tiếp tục.**
+
+  | Lý do | Lúc gửi |
+  |---|---|
+  | limit, biết giờ mở lại (từ câu lỗi, rồi từ cửa sổ chung đã cạn trong usage) | 1 phút sau giờ đó |
+  | limit, không biết giờ | sau 30 phút, gấp đôi mỗi lần tới 24 giờ |
+  | transient | sau 1, 3, 10, 30 phút, rồi mỗi giờ |
+
+  Trước khi gửi vì limit, plugin đọc lại usage: cửa sổ 5 giờ hoặc tuần còn cạn thì chờ tiếp, không tính lần. Cửa sổ riêng của một model bị bỏ qua để không chặn agent dùng model khác.
+- **Giới hạn số lần.** Dừng sau 12 lần liên tiếp không có tiến triển. Câu trả lời thật hoặc tool call trước khi lỗi đưa số đếm về 0; với lỗi API, lượt tiếp tục còn phải chạy được ít nhất 10 phút (`steadyTurn`, `server/auto-resume/index.ts`). Dòng `[System Error]`, heartbeat và tin của Worker không tính, dù hai loại sau hiện trong timeline dưới dạng tool call.
+- **Hết chờ** khi: lượt tiếp tục hoặc một lượt người dùng nhắn hoàn thành, một lượt bị dừng, lượt lỗi vì lý do không xử lý, agent bị archive hoặc xoá, người dùng bấm **Bỏ chờ**, hoặc tắt công tắc. Heartbeat hay tin Worker chạy xong thì **không** hết chờ, vì lượt đó không làm phần việc dở.
+- **Không gửi trùng.** Trạng thái ở `plugin-data/utracode/auto-resume.json`, lưu trước khi gửi. ID tin sinh từ bản ghi và số vòng, gửi bằng `activeTurnBehavior: "queue"`: daemon bỏ qua tin cùng ID **và cùng nội dung** đã nhận, nên `resumeText` không được chứa thứ thay đổi giữa hai lần gửi. Sau khi plugin reload, bản ghi đã gửi được đối chiếu với snapshot và timeline; lượt vẫn chạy trong daemon thì plugin đợi.
+- **Đồng hồ.** Timer của Node đứng khi máy ngủ nên plugin đọc giờ tường ít nhất mỗi phút. `contribute()` không có `PaseoApi`: sau khi khởi động lại, hook hoặc RPC đầu tiên (thường là `bot.status` của dòng Bot trên sidebar) mới đánh thức việc gửi. Daemon chạy mà không có app kết nối và không có agent nào hoạt động thì bản ghi quá hạn phải đợi.
+- **Schedule tạo agent mới.** Daemon archive agent và workspace ngay khi run lỗi, nên archive trong 5 phút sau lượt lỗi không bị coi là của người dùng. Thư mục còn thì plugin gửi vào chính agent đó (daemon tự bỏ archive) và archive lại khi xong. Worktree đã bị xoá thì plugin gọi `paseo schedule run-once` qua `PASEO_CLI`, chỉ khi schedule còn `active`. Mỗi schedule giữ một bản ghi: ưu tiên run đã làm dở, rồi run mới nhất.
+- **Bật/tắt và xem.** Tab **Tự chạy tiếp** có công tắc cho cả host (bật mặc định, lưu `"autoResume": false` khi tắt, có hiệu lực ngay) và danh sách agent đang chờ. Bấm Stop khi agent không chạy lượt nào không bỏ chờ được, vì Paseo không báo việc đó cho plugin.
 
 ## Tạo Worker
 

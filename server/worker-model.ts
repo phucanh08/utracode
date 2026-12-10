@@ -1,6 +1,7 @@
 import type { PaseoApi, PaseoProviderModelsResult } from "@getpaseo/client";
 import { modelProviderConflict, modelSelection, type AgentModelDefaults } from "../shared/library.ts";
 import { modeIds, workerSelection } from "../shared/profiles.ts";
+import { isLimitMessage } from "./auto-resume/classify.ts";
 
 type Provider = keyof typeof modeIds;
 type Mode = keyof typeof modeIds.codex;
@@ -12,8 +13,9 @@ function effortsFor(model: ListedModel) {
   return model.thinkingOptionIds ?? model.thinkingOptions?.map(({ id }) => id) ?? [];
 }
 
+// Model khác có thể chạy được: hết giới hạn của gói, hoặc giới hạn tốc độ và quá tải của model này.
 export function isModelLimitError(error?: string | null) {
-  return /(?<![a-z0-9])(?:429|rate[\s_-]*limit(?:ed|s)?|quota|usage[\s_-]*limit|overloaded|too many requests|resource[\s_-]+exhausted)(?![a-z0-9])/i.test(error ?? "");
+  return isLimitMessage(error) || /(?<![a-z0-9])(?:429|rate[\s_-]*limit(?:ed|s)?|quota|usage[\s_-]*limit|overloaded|too many requests|resource[\s_-]+exhausted)(?![a-z0-9])/i.test(error ?? "");
 }
 
 function displayModel({ provider, model }: Pick<Selection, "provider" | "model">) {

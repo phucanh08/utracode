@@ -24,3 +24,4 @@ Mỗi tệp ghi một quyết định **còn hiệu lực**: Context, Decision, 
 | [0018](0018-allow-sub-workers.md) | Accepted | Lời dặn trong prompt không ngăn được Worker tạo Worker con. |
 | [0019](0019-project-memory.md) | Accepted | Mọi agent của project, mọi provider cần cùng một chỗ nhớ quyết định và cạm bẫy giữa các phiên. |
 | [0020](0020-bot.md) | Accepted | Người dùng muốn một trợ lý nhớ mình và theo dõi, giao việc cho mọi project mà không tự điều phối từng phiên. |
+| [0021](0021-tu-chay-tiep.md) | Accepted | Main và Bot dừng giữa chừng khi hết giới hạn hoặc API lỗi, và người dùng phải canh giờ để nhắn làm tiếp. |

@@ -1,8 +1,16 @@
 # Changelog
 
-Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Bản phát hành là GitHub release theo tag (`v0.1.0` ở `f61d90b`, `v0.2.0`, `v0.2.1` ở nhánh `feat/bot-memory`; `v0.2.0` không mở được Bot, dùng `v0.2.1`); `package.json` vẫn ở `0.0.0`. Các thay đổi gom theo pull request đã merge vào `main`. Nội dung tóm từ `git log`.
+Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Bản phát hành là GitHub release theo tag (`v0.1.0` ở `f61d90b`, `v0.2.0`, `v0.2.1` ở nhánh `feat/bot-memory`, `v0.3.0` ở nhánh `feat/auto-resume`; `v0.2.0` không mở được Bot, dùng `v0.2.1`); `package.json` vẫn ở `0.0.0`. Các thay đổi gom theo pull request đã merge vào `main`. Nội dung tóm từ `git log`.
 
 ## [Unreleased]
+
+### Added — `feat/auto-resume` (release `v0.3.0`, 2026-12-10)
+
+- Main và Bot tự chạy tiếp sau khi lượt dừng vì hết giới hạn 5 giờ, giới hạn tuần hoặc API lỗi tạm thời, gồm cả lượt do heartbeat và schedule khởi động. Tab **Tự chạy tiếp** trong Settings có công tắc (bật mặc định) và danh sách agent đang chờ.
+
+### Fixed — `feat/auto-resume`
+
+- Worker Claude dính câu "You've hit your 5-hour limit" nay được gợi ý model dự phòng như các lỗi quota khác.
 
 ### Added — `feat/bot-memory` (release `v0.2.1`, 2026-12-08)
 

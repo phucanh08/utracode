@@ -5,7 +5,7 @@
   $ErrorActionPreference = 'Stop'
   $min = [version]'0.19.0'
   $base = Join-Path $env:LOCALAPPDATA 'PaseoPlugins'
-  $dir = Join-Path $base 'v0.2.1'
+  $dir = Join-Path $base 'v0.3.0'
 
   # Goi paseo va gom stdout+stderr thanh chuoi. EAP Continue: PowerShell 5.1 nem loi khi
   # chuyen huong stderr cua lenh native luc EAP la Stop.
@@ -47,7 +47,7 @@
 
   $zip = Join-Path $env:TEMP ('utracode-' + [guid]::NewGuid() + '.zip')
   try {
-    Invoke-WebRequest -UseBasicParsing 'https://github.com/phucanh08/utracode/releases/download/v0.2.1/utracode.zip' -OutFile $zip
+    Invoke-WebRequest -UseBasicParsing 'https://github.com/phucanh08/utracode/releases/download/v0.3.0/utracode.zip' -OutFile $zip
     $old = Join-Path $dir 'utracode'
     if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
     Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
