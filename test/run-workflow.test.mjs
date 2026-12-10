@@ -11,6 +11,7 @@ import { setImmediate as nextImmediate, setTimeout as delay } from 'node:timers/
 import { test } from 'node:test';
 
 import contribute from '../index.server.ts';
+import { defaultDataDir } from '../server/library/files.ts';
 import { agentLaunchConfig } from '../server/agent-launch.ts';
 import { createLibrary } from '../server/library/index.ts';
 import { isModelLimitError } from '../server/worker-model.ts';
@@ -107,7 +108,7 @@ function fakePaseo({
     workspaces: {
       ref(id) {
         assert.equal(id, workspaceId);
-        return { agents: {
+        return { async refresh() { return null; }, agents: {
           async create(request) {
             const child = { request, waits: 0, refreshes: 0, retries: [], archives: 0 };
             children.push(child);
@@ -3943,4 +3944,41 @@ test('runner: every null of overlapping and nested groups has its own record, wi
   assert.equal(steps.filter((step) => /^parallel\[\d+\]$/.test(step)).length, 3 + 120);
   assert.equal(nulls.many, 120);
   assert.equal(nulls.status, 'partial');
+});
+
+test('create_worker với workspaceId: chỉ Bot, tạo Worker ở workspace đích và đọc lớp repo ở đó', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const botRoot = await mkdtemp(join(tmpdir(), 'utracode-bot-'));
+  const target = await mkdtemp(join(tmpdir(), 'utracode-target-'));
+  t.after(() => Promise.all([rm(botRoot, { recursive: true, force: true }), rm(target, { recursive: true, force: true })]));
+  // Agent chỉ có trong repo đích: chứng minh lớp repo đọc theo thư mục workspace đích, không theo Bot.
+  await mkdir(join(target, '.utracode', 'agents', 'repo-only'), { recursive: true });
+  await writeFile(join(target, '.utracode', 'agents', 'repo-only', 'AGENT.md'), (await readFile(join('.utracode', 'agents', 'explorer', 'AGENT.md'), 'utf8')).replace(/^name: .*$/m, 'name: "repo-only"'));
+  const original = fake.paseo.workspaces.ref;
+  fake.paseo.workspaces.ref = (id) => id === 'bot-workspace'
+    ? { async refresh() { return { projectRootPath: botRoot, workspaceDirectory: botRoot }; } }
+    : { ...original(id), async refresh() { return { workspaceDirectory: target, projectRootPath: target }; } };
+  // Bot nhận dạng bằng danh sách ID bot.open đã ghi, không bằng metadata.
+  const settingsFile = join(defaultDataDir(), 'settings.json');
+  await mkdir(defaultDataDir(), { recursive: true });
+  await writeFile(settingsFile, JSON.stringify({ botAgents: ['bot'] }));
+  t.after(() => rm(settingsFile, { force: true }));
+  const bot = fake.register({ id: 'bot', cwd: botRoot, workspaceId: 'bot-workspace', status: 'idle', metadata: { 'utracode.bot': true } });
+  const input = { title: 'Việc', task: 'Làm việc.', agent: 'repo-only', workspaceId, ...codexSelection };
+
+  const created = await execute(hooks, fake, bot.agent, 'create_worker', input);
+  assert.ok(!created.isError, created.text);
+  assert.equal(fake.children.length, 1);
+  assert.equal(fake.children[0].request.parent, 'bot');
+
+  const main = fake.register({ id: 'main2', cwd: botRoot, workspaceId: 'bot-workspace', status: 'idle', metadata: {} });
+  assert.match((await execute(hooks, fake, main.agent, 'create_worker', input)).text, /Chỉ Bot/);
+  // Agent tự gắn metadata Bot nhưng không có trong danh sách vẫn bị từ chối.
+  const forged = fake.register({ id: 'forged', cwd: botRoot, workspaceId: 'bot-workspace', status: 'idle', metadata: { 'utracode.bot': true } });
+  assert.match((await execute(hooks, fake, forged.agent, 'create_worker', input)).text, /Chỉ Bot/);
+  const child = { ...bot.agent, id: 'nested', parentAgentId: 'bot' };
+  assert.match((await execute(hooks, fake, child, 'create_worker', input)).text, /Chỉ Bot/);
+  assert.match((await execute(hooks, fake, bot.agent, 'create_worker', { ...input, fork: true, agent: undefined })).text, /fork không dùng kèm workspaceId/);
+  assert.equal(fake.children.length, 1);
 });

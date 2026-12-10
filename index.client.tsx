@@ -1,5 +1,7 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { AgentSettings } from "./client/agents-settings";
+import { BotScreen, BotSidebarItem } from "./client/bot-screen";
+import { MemorySettings } from "./client/memory-settings";
 import { WorkflowSettings } from "./client/workflows-settings";
 import { bundledCommands } from "./shared/commands.generated";
 import { agentProvider, focusedAgentId, pickThinking, runSlashCommand } from "./shared/commands";
@@ -9,6 +11,10 @@ export default function contribute(client: PluginClientContext) {
   const removers = [
     client.addSettingsScreen({ id: "workflows", title: "Workflows", icon: "Workflow", Component: WorkflowSettings }),
     client.addSettingsScreen({ id: "agents", title: "Agents", icon: "Bot", Component: AgentSettings }),
+    client.addSettingsScreen({ id: "memory", title: "Memory", icon: "Brain", Component: MemorySettings }),
+    // Bot: trợ lý cá nhân của host, mở từ dòng trên sidebar.
+    client.addScreen({ id: "bot", title: "Bot", Component: BotScreen }),
+    client.addSidebarHeaderItem({ id: "bot", title: "Bot", Component: BotSidebarItem }),
     // Mỗi lệnh đăng ký `workspace` cho mọi chat: Paseo chỉ ẩn lệnh `agent` trong draft, còn lệnh `workspace`
     // hiện ở cả draft lẫn chat có agent. Văn bản lệnh không tới agent; onSubmit tự gửi/tạo.
     // Lỗi thì reject và Paseo hiện toast.

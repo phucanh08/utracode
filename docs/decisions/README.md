@@ -22,3 +22,5 @@ Mỗi tệp ghi một quyết định **còn hiệu lực**: Context, Decision, 
 | [0016](0016-plan-khoa-contract.md) | Accepted | Plan ghi path và tên hàm bị reviewer coi như hợp đồng, phạt writer làm tốt hơn. |
 | [0017](0017-outcome-probe.md) | Accepted | Test xanh chưa chứng minh outcome người dùng cần; writer cần đường phản bác thay vì âm thầm bỏ qua finding. |
 | [0018](0018-allow-sub-workers.md) | Accepted | Lời dặn trong prompt không ngăn được Worker tạo Worker con. |
+| [0019](0019-project-memory.md) | Accepted | Mọi agent của project, mọi provider cần cùng một chỗ nhớ quyết định và cạm bẫy giữa các phiên. |
+| [0020](0020-bot.md) | Accepted | Người dùng muốn một trợ lý nhớ mình và theo dõi, giao việc cho mọi project mà không tự điều phối từng phiên. |

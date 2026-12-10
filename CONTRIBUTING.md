@@ -41,7 +41,7 @@ Tạo `.utracode/commands/<name>.md` (tên lệnh = tên tệp, `[a-z0-9-]`). Fr
 
 ## Đóng gói release
 
-`npm run build:release` chạy `sync:agents` rồi build `index.server.ts` và `index.client.tsx` bằng esbuild (cùng phiên bản Paseo dùng) vào `dist/utracode/`, nén thành `dist/utracode.zip`. Đính kèm zip này và `scripts/install.sh` vào GitHub release. Không đóng gói bằng `bun build`: Paseo build lại entry sang CommonJS nên `import.meta.url` thành `undefined`, plugin load lỗi; script build tự chặn bundle còn `import.meta`.
+`npm run build:release` chạy `sync:agents` rồi build `index.server.ts` và `index.client.tsx` bằng esbuild (cùng phiên bản Paseo dùng) vào `dist/utracode/`, nén thành `dist/utracode.zip`. Cài bản build cục bộ: `paseo plugin install <thư mục>/utracode`, cập nhật sau đó bằng `paseo plugin reload utracode`. Phát hành: đổi phiên bản ghi cứng trong `scripts/install.sh` và `scripts/install.ps1` (giữ `install.ps1` chỉ ASCII vì PowerShell 5.1 đọc asset theo ISO-8859-1), rồi tạo GitHub release theo tag đó với ba asset `utracode.zip`, `install.sh`, `install.ps1`. Không đóng gói bằng `bun build`: Paseo build lại entry sang CommonJS nên `import.meta.url` thành `undefined`, plugin load lỗi; script build tự chặn bundle còn `import.meta`.
 
 ## Nhánh, commit và PR
 
