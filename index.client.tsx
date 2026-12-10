@@ -1,5 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { AgentSettings } from "./client/agents-settings";
+import { AutoResumeSettings } from "./client/auto-resume-settings";
 import { BotScreen, BotSidebarItem } from "./client/bot-screen";
 import { MemorySettings } from "./client/memory-settings";
 import { WorkflowSettings } from "./client/workflows-settings";
@@ -12,6 +13,7 @@ export default function contribute(client: PluginClientContext) {
     client.addSettingsScreen({ id: "workflows", title: "Workflows", icon: "Workflow", Component: WorkflowSettings }),
     client.addSettingsScreen({ id: "agents", title: "Agents", icon: "Bot", Component: AgentSettings }),
     client.addSettingsScreen({ id: "memory", title: "Memory", icon: "Brain", Component: MemorySettings }),
+    client.addSettingsScreen({ id: "auto-resume", title: "Tự chạy tiếp", icon: "TimerReset", Component: AutoResumeSettings }),
     // Bot: trợ lý cá nhân của host, mở từ dòng trên sidebar.
     client.addScreen({ id: "bot", title: "Bot", Component: BotScreen }),
     client.addSidebarHeaderItem({ id: "bot", title: "Bot", Component: BotSidebarItem }),

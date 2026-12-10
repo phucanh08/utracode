@@ -24,4 +24,5 @@ Mỗi mục một dòng định nghĩa; chi tiết nằm ở tài liệu đượ
 | **Provider tạm tắt** | `disabledProviders` trong cài đặt plugin. [ADR-0013](decisions/0013-provider-tam-tat.md). |
 | **Bot** | Trợ lý cá nhân của host: agent có ID do `bot.open` ghi vào danh sách `botAgents`, không có agent cha, sống trong `plugin-data/utracode/bot`. Xem [bot.md](bot.md). |
 | **Project memory** | `.utracode/memory/` ở root checkout: ghi chú và topic mọi agent của project cùng đọc qua prompt và tool `*_project_memory`. Xem [architecture.md](architecture.md#project-memory). |
+| **Tự chạy tiếp** | Plugin nhắn Main hoặc Bot làm tiếp sau khi lượt dừng vì hết giới hạn sử dụng hoặc API lỗi tạm thời. Xem [architecture.md](architecture.md#tự-chạy-tiếp). |
 | **ADR** | Bản ghi một quyết định kiến trúc còn hiệu lực, ở [decisions/](decisions/README.md). |

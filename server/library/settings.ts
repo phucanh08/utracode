@@ -53,6 +53,16 @@ export function createSettings(dataDir: string) {
     return enabled;
   }
 
+  // Tự chạy tiếp Main và Bot sau khi hết giới hạn hoặc API lỗi: bật mặc định; chỉ `false` mới tắt.
+  async function autoResumeEnabled() {
+    return (await read()).autoResume !== false;
+  }
+
+  async function saveAutoResumeEnabled(enabled: boolean) {
+    await save({ autoResume: enabled });
+    return enabled;
+  }
+
   // Tên và icon (emoji) của Bot; tên rỗng nghĩa là chưa onboarding.
   async function botProfile(): Promise<BotProfile> {
     const value = (await read()).bot as Partial<BotProfile> | undefined;
@@ -98,8 +108,8 @@ export function createSettings(dataDir: string) {
   }
 
   return {
-    disabledProviders, saveDisabledProviders, projectMemoryEnabled, saveProjectMemoryEnabled, botProfile, saveBotProfile,
-    botAgentIds, addBotAgentId, removeBotAgentId, knownProviders,
+    disabledProviders, saveDisabledProviders, projectMemoryEnabled, saveProjectMemoryEnabled, autoResumeEnabled, saveAutoResumeEnabled,
+    botProfile, saveBotProfile, botAgentIds, addBotAgentId, removeBotAgentId, knownProviders,
   };
 }
 

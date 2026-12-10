@@ -2,12 +2,15 @@ import { setMaxListeners } from "node:events";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { defineAgentTool, type PluginServerContext, type PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import type { PluginRpcContract } from "@getpaseo/plugin";
+import { defineAgentTool, type PluginHandlerContext, type PluginServerContext, type PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { parse } from "yaml";
 import { z } from "zod";
 import { agentLaunchConfig } from "./server/agent-launch.ts";
 import { buildForkContext } from "./server/fork-context.ts";
 import { modelSelection, type AgentModelDefaults } from "./shared/library.ts";
+import { createAutoResume } from "./server/auto-resume/index.ts";
+import { registerAutoResumeRpc } from "./server/auto-resume/rpc.ts";
 import { createLibrary, registerLibraryRpc, type Library } from "./server/library/index.ts";
 import { createProjectMemory } from "./server/memory/index.ts";
 import { registerMemoryRpc } from "./server/memory/rpc.ts";
@@ -585,9 +588,22 @@ export default function contribute(server: PluginServerContext) {
   });
   const resolveWorkerModel = createWorkerModelResolver({ disabledProviders: () => library.settings.disabledProviders() });
   const { restore, notifyParentWhenDone, runsForWorker } = createNotificationWatchers(controller.signal, resolveWorkerModel);
-  registerLibraryRpc(server, library);
-  registerMemoryRpc(server, library.settings);
-  registerBotRpc(server, { dataDir: library.dataDir, identity: botIdentity, settings: library.settings });
+  const autoResume = createAutoResume({
+    dataDir: library.dataDir, settings: library.settings, isExcluded: (metadata) => metadata[workflowMakerKey] === true,
+  });
+  // RPC cũng đưa PaseoApi vào: sau khi khởi động lại, dòng Bot trên sidebar thường gọi trước mọi hook.
+  const rpc = {
+    handle(contract: PluginRpcContract<z.ZodType, z.ZodType>, handler: (input: unknown, context: PluginHandlerContext) => never) {
+      server.handle(contract, (input, context) => {
+        autoResume.wake(context?.paseo);
+        return handler(input, context);
+      });
+    },
+  } as Pick<PluginServerContext, "handle">;
+  registerLibraryRpc(rpc, library);
+  registerMemoryRpc(rpc, library.settings);
+  registerAutoResumeRpc(rpc, autoResume);
+  registerBotRpc(rpc, { dataDir: library.dataDir, identity: botIdentity, settings: library.settings });
   const createWorkflowMaker = defineWorkflowMakerTool(notifyParentWhenDone, resolveWorkerModel, library);
   const createWorker = defineWorkerTool(notifyParentWhenDone, resolveWorkerModel, library);
   const readWorkflow = defineReadWorkflowTool(library);
@@ -599,9 +615,19 @@ export default function contribute(server: PluginServerContext) {
   const readWorkflowResult = defineReadWorkflowResultTool(runsReady);
 
   // SDK cấp PaseoApi qua ngữ cảnh hook. Lượt đang chạy có thể kết thúc mà không mở lại phiên.
-  const removeTurnBeforeHook = server.addHook("agent.turn.before", async (_, { paseo }) => restore(paseo));
-  const removeTurnAfterHook = server.addHook("agent.turn.after", async ({ agent, turnId }, { paseo }) => {
+  const connect = (paseo: ToolContext["paseo"]) => {
     restore(paseo);
+    autoResume.wake(paseo);
+  };
+  const removeTurnBeforeHook = server.addHook("agent.turn.before", async (_, { paseo }) => connect(paseo));
+  const removeArchiveHook = server.addHook("agent.archive.after", async (event, { paseo }) => {
+    connect(paseo);
+    autoResume.archived(event);
+  });
+  const removeTurnAfterHook = server.addHook("agent.turn.after", async (event, { paseo }) => {
+    connect(paseo);
+    autoResume.turnEnded(event);
+    const { agent, turnId } = event;
     // Watcher giữ receipt đến khi chốt báo cáo. Với Main, dọn các receipt ngay sau lượt.
     if (!agent || pendingNotification(agent.metadata[notificationKey])) return;
     const pending = pendingMessageIds(agent.metadata);
@@ -618,7 +644,7 @@ export default function contribute(server: PluginServerContext) {
     }
   });
   const removeCreateHook = server.addHook("agent.create.before", async ({ request }, { paseo }) => {
-    restore(paseo);
+    connect(paseo);
     const prompt = request.config.systemPrompt;
     if (typeof prompt !== "string") return;
     // Tương thích với profile cũ do plugin từng cài trên host: agent tạo từ đó vẫn được đặt đúng tầng Worker.
@@ -657,7 +683,7 @@ export default function contribute(server: PluginServerContext) {
   });
 
   const removeOpenHook = server.addHook("agent.open.before", async ({ request }, { paseo }) => {
-    restore(paseo);
+    connect(paseo);
     if (request.purpose !== "interactive") return;
     const result = await tierLaunch(request);
     // Bot là một Main đặc biệt: thêm vai trò Bot sau hướng dẫn Main.
@@ -703,6 +729,8 @@ export default function contribute(server: PluginServerContext) {
 
   return () => {
     controller.abort();
+    autoResume.close();
+    removeArchiveHook();
     removeTurnAfterHook();
     removeTurnBeforeHook();
     removeOpenHook();
