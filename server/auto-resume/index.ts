@@ -23,6 +23,9 @@ const longestTransientDelay = hour;
 const firstLimitDelay = 30 * minute;
 const longestLimitDelay = 24 * hour;
 const maxAttempts = 12;
+// API lỗi ngay sau vài tool call cũng là "có tiến triển". Lượt tiếp tục phải chạy được chừng này mới đếm lại từ 0,
+// để một agent lần nào cũng lỗi không bị gọi lại mỗi phút mãi.
+const steadyTurn = 10 * minute;
 const gaveUp = `đã thử ${maxAttempts} lần liên tiếp không có tiến triển`;
 // Timer của Node đứng khi máy ngủ, nên đọc giờ tường ít nhất mỗi phút.
 const clockCheck = minute;
@@ -301,7 +304,9 @@ export function createAutoResume(deps: Dependencies) {
   async function waitAgain({ agent, scheduleId, failure, error, worked, current, previous }: {
     agent: HookAgent; scheduleId: string | null; failure: TurnFailure; error: string; worked: boolean; current?: Wait; previous?: Wait;
   }) {
-    const attempts = worked ? 0 : (previous?.attempts ?? 0) + (previous?.phase === "sent" ? 1 : 0);
+    const brief = failure.kind === "transient" && previous?.kind === "transient" && previous.phase === "sent"
+      && now() - Date.parse(previous.sentAt ?? "") < steadyTurn;
+    const attempts = worked && !brief ? 0 : (previous?.attempts ?? 0) + (previous?.phase === "sent" ? 1 : 0);
     const resetsAt = failure.kind === "limit" ? failure.resetsAt ?? await blockedUntil(agent.provider) : null;
     if (current?.phase === "waiting") {
       // Heartbeat, tin Worker hoặc người dùng lại gặp cùng lỗi trong lúc chờ: không đẩy giờ tiếp tục ra xa.

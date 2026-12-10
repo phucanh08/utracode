@@ -20,7 +20,7 @@ Chi tiết: [architecture.md](../architecture.md#tự-chạy-tiếp).
 ## Consequences
 
 - Provider đổi câu lỗi thì agent không tự chạy tiếp cho tới khi thêm câu mới vào `classify.ts` cùng test.
-- Agent gọi được tool rồi lần nào cũng gặp lỗi 5xx sẽ được thử lại mỗi phút không có điểm dừng, vì tiến triển đưa số đếm về 0. Người dùng dừng bằng **Bỏ chờ**.
+- Agent gọi được tool rồi lần nào cũng gặp lỗi 5xx trong vòng 10 phút vẫn bị tính là một lần hụt, nên thời gian chờ giãn dần và dừng sau 12 lần thay vì gọi lại mỗi phút mãi.
 - Run schedule bị bỏ vì trùng schedule không chạy bù riêng.
 - Người dùng archive agent của schedule có `archiveOnFinish: false` trong 5 phút sau lượt lỗi thì agent vẫn được chạy tiếp.
 

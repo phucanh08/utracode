@@ -360,9 +360,10 @@ test('có tiến triển thì đếm lại từ 0; dòng lỗi, heartbeat và ti
   h.add('a');
   await h.failNew('a', overloaded);
   const attempts = async () => (await h.stored())[0].attempts;
-  const next = async (items) => {
+  const next = async (items, lasts = 10 * minute) => {
     const count = h.sends.length;
     while (h.sends.length === count) await h.advance(minute);
+    await h.advance(lasts);
     h.fail('a', overloaded, items);
     await h.settle();
   };
@@ -376,6 +377,22 @@ test('có tiến triển thì đếm lại từ 0; dòng lỗi, heartbeat và ti
   assert.equal(await attempts(), 1);
   await next([{ type: 'assistant_message', text: 'Đã sửa xong phần timeout.' }]);
   assert.equal(await attempts(), 0);
+});
+
+test('API lỗi ngay sau vài tool call: vẫn giãn dần và dừng sau 12 lần, không gọi lại mỗi phút', async (t) => {
+  const h = await setup(t);
+  h.add('a');
+  await h.failNew('a', overloaded, [toolCall]);
+  const gaps = [];
+  for (let i = 0; i < 12; i++) {
+    const from = h.clock.now;
+    while (h.sends.length === i) await h.advance(minute);
+    gaps.push((h.sends[i].at - from) / minute);
+    h.fail('a', overloaded, [toolCall]);
+    await h.settle();
+  }
+  assert.deepEqual(gaps, [1, 3, 10, 30, 60, 60, 60, 60, 60, 60, 60, 60]);
+  assert.deepEqual(await h.waits(), []);
 });
 
 test('người dùng nhắn và lượt chạy xong, hoặc bấm dừng, thì hết chờ', async (t) => {
