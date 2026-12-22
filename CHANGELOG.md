@@ -8,6 +8,7 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Bản phát hành
 
 - Agent đi kèm, mẫu agent, mẫu script trong Settings, bảng chọn model, slash command và Bot dùng **tên dòng** (`opus`, `sonnet`, `haiku`, `astra`, `sol`) thay cho ID có phiên bản, nên luôn chạy bản mới nhất trên host. ID đầy đủ vẫn được giữ nguyên để ghim một phiên bản.
 - Khi tự chuyển provider hoặc chọn model dự phòng, plugin lấy bản mới nhất cùng dòng với model mặc định của host thay vì đúng model mặc định đó.
+- Verifier chạy cùng provider vì provider kia không khả dụng hoặc hết quota cũng chọn model khác bên tạo kết quả khi còn lựa chọn (trước đây chỉ khi provider kia bị tắt).
 - Slash command và Bot báo lỗi, không tạo agent, khi không lấy được danh sách model.
 
 ### Added — `feat/auto-resume` (release `v0.3.0`, 2026-12-10)

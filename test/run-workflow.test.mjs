@@ -1685,7 +1685,8 @@ test('bundled review-verify avoids the reviewer provider: switches providers, el
     {
       name: 'reviewer falls back to the verifier default provider and the other provider is unavailable: same-provider verification is flagged',
       models: { ...workerModels, claude: [] },
-      launches: ['codex/gpt-6.2-sol', 'codex/gpt-6.2-sol'],
+      // Verifier cùng provider không dùng lại model của reviewer khi host còn model khác.
+      launches: ['codex/gpt-6.2-sol', 'codex/gpt-6.2-astra'],
       same: 'codex',
     },
     {
@@ -4081,6 +4082,8 @@ test('tên dòng không có trên host: chọn rõ thì lỗi kèm lựa chọn;
   assert.equal(explicit.isError, true);
   assert.match(explicit.text, /Model "nova" không hợp lệ/);
   assert.match(explicit.text, /- gpt-6\.3-astra: low, medium, high/);
+  // isSelectable=false không phải lựa chọn hợp lệ.
+  assert.doesNotMatch(explicit.text, /gpt-6\.4-sol/);
   assert.equal(fake.children.length, 0);
 
   const fallback = await create({ agent: 'explorer' });
@@ -4180,6 +4183,81 @@ test('excludedModel so bằng ID thật đã resolve, kể cả khi truyền tê
     { disabledProviders: () => ['claude'] });
   assert.equal(fake.children[0].request.config.provider, 'codex/gpt-6.1-sol');
   assert.match(fake.notifications[0].text, /bên tạo kết quả dùng gpt-6\.2-sol\)/);
+});
+
+const reviewThenVerify = `
+  const review = await agent("review", { agentType: "code-reviewer", includeProvider: true });
+  return await agent("verify", { agentType: "verifier", excludedProvider: review.provider, excludedModel: review.model, includeProvider: true });
+`;
+
+test('provider kia không khả dụng hoặc hết quota: verifier cùng provider vẫn loại model của bên tạo kết quả', async (t) => {
+  for (const [name, options] of [
+    ['không khả dụng', { availability: [{ provider: 'claude', available: false }, { provider: 'codex', available: true }] }],
+    ['hết quota', { usage: [{ providerId: 'claude', status: 'available', windows: [{ usedPct: 100, remainingPct: 0 }] }] }],
+  ]) {
+    await t.test(name, async () => {
+      const fake = fakePaseo({ models: familyHost, ...options });
+      const result = await run(fake, reviewThenVerify);
+      assert.deepEqual(fake.children.map(({ request }) => request.config.provider), ['codex/gpt-6.2-sol', 'codex/gpt-6.1-sol']);
+      assert.equal(result.value.sameProviderVerification, true);
+      assert.match(fake.notifications[0].text, /bên tạo kết quả dùng gpt-6\.2-sol\)/);
+    });
+  }
+});
+
+test('bản [1m] cùng phiên bản là cùng model: không dùng làm model khác cho verifier hay dự phòng sau 429', async () => {
+  for (const excludedModel of ['opus', 'claude-opus-5-6[1m]']) {
+    const fake = fakePaseo({ models: familyHost });
+    await run(fake, `return await agent("v", { agentType: "verifier", excludedProvider: "claude", excludedModel: args.excludedModel });`,
+      { disabledProviders: codexOff, args: { excludedModel } });
+    assert.deepEqual(fake.children.map(({ request }) => request.config.provider), ['claude/claude-opus-5-5'], excludedModel);
+  }
+
+  const limited = fakePaseo({
+    models: familyHost,
+    availability: [{ provider: 'claude', available: true }, { provider: 'codex', available: false }],
+    waitForFinish: ({ config }) => config.provider === 'claude/claude-opus-5-6'
+      ? { status: 'error', error: 'HTTP 429' } : { status: 'idle', lastMessage: 'ok' },
+  });
+  await run(limited, 'return await agent("r", { agentType: "code-reviewer" });');
+  assert.deepEqual(limited.children.map(({ request }) => request.config.provider),
+    ['claude/claude-opus-5-6', 'claude/claude-opus-5-5']);
+});
+
+test('model dự phòng không lấy ID không có phiên bản khi host còn ID có phiên bản, không theo thứ tự host', async (t) => {
+  const claudeOnly = [{ provider: 'claude', available: true }, { provider: 'codex', available: false }];
+  for (const { name, claude, launches } of [
+    {
+      name: 'model isDefault là alias không có phiên bản: dùng bản mới nhất của dòng đó',
+      claude: [listed('claude-sonnet-5-10'), listed('opus[1m]', { isDefault: true }), listed('claude-opus-5-5'), listed('claude-opus-5-6')],
+      launches: ['claude/claude-opus-5-6'],
+    },
+    {
+      name: 'dòng isDefault chỉ có model đang lỗi: dùng bản mới nhất của dòng khác',
+      claude: [listed('opus[1m]'), listed('claude-haiku-5-5', { isDefault: true }), listed('claude-sonnet-5-6'), listed('claude-sonnet-5-10')],
+      launches: ['claude/claude-haiku-5-5', 'claude/claude-sonnet-5-10'],
+    },
+  ]) {
+    for (const [order, models] of [['thứ tự A', claude], ['thứ tự đảo', [...claude].reverse()]]) {
+      await t.test(`${name} (${order})`, async () => {
+        const fake = fakePaseo({
+          models: { claude: models }, availability: claudeOnly,
+          waitForFinish: ({ config }) => config.provider === 'claude/claude-haiku-5-5'
+            ? { status: 'error', error: 'HTTP 429' } : { status: 'idle', lastMessage: 'ok' },
+        });
+        await run(fake, 'return await agent("Explore");');
+        assert.deepEqual(fake.children.map(({ request }) => request.config.provider), launches);
+      });
+    }
+  }
+});
+
+test('model khác được chọn cho verifier không có effort thì không mang theo effort cũ', async () => {
+  const fake = fakePaseo({ models: { ...familyHost, claude: [listed('claude-opus-5-6'), listed('claude-opus-5-5', { thinkingOptionIds: [] })] } });
+  await run(fake, `return await agent("v", { agentType: "verifier", excludedProvider: "claude", excludedModel: "opus" });`,
+    { disabledProviders: codexOff });
+  assert.equal(fake.children[0].request.config.provider, 'claude/claude-opus-5-5');
+  assert.equal(fake.children[0].request.config.thinkingOptionId, undefined);
 });
 
 test('mô tả tham số model của công cụ nêu tên dòng và chỉ ghim ID khi người dùng chỉ định', async (t) => {

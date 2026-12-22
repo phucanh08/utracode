@@ -27,15 +27,23 @@ function compareVersions(left: readonly number[], right: readonly number[]) {
   return 0;
 }
 
+/** Cùng một model: cùng dòng và phiên bản (`[1m]`, ngày chỉ là biến thể). ID không có phiên bản thì so nguyên ID. */
+export function sameModel(left: string, right: string) {
+  const a = parseModelId(left);
+  const b = parseModelId(right);
+  return a && b ? a.family === b.family && !compareVersions(a.version, b.version) : left === right;
+}
+
 /**
- * Model chọn được có phiên bản cao nhất của dòng. Cùng phiên bản thì ưu tiên bản không có hậu tố,
- * rồi ID ngắn hơn (bản không gắn ngày), nên kết quả không phụ thuộc thứ tự host trả.
+ * Model chọn được có phiên bản cao nhất của dòng (bỏ trống `family` thì xét mọi dòng). Cùng phiên bản thì ưu tiên
+ * bản không có hậu tố, rồi ID ngắn hơn (bản không gắn ngày), nên kết quả không phụ thuộc thứ tự host trả.
  */
-export function latestModel<T extends ModelEntry>(models: readonly T[], family: string): T | undefined {
+export function latestModel<T extends ModelEntry>(models: readonly T[], family?: string): T | undefined {
   return models
     .flatMap((model) => {
       const parsed = parseModelId(model.id);
-      return model.isSelectable !== false && parsed?.family === family ? [{ model, ...parsed }] : [];
+      return model.isSelectable !== false && parsed && (family === undefined || parsed.family === family)
+        ? [{ model, ...parsed }] : [];
     })
     .sort((left, right) => compareVersions(right.version, left.version)
       || Number(Boolean(left.variant)) - Number(Boolean(right.variant))
