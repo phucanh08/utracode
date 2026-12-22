@@ -4234,6 +4234,18 @@ test('bản [1m] cùng phiên bản là cùng model: không dùng làm model kh�
     ['claude/claude-opus-5-6', 'claude/claude-opus-5-5']);
 });
 
+test('chọn rõ verifier là bản [1m] của model bên tạo kết quả: báo lỗi, không khởi chạy', async () => {
+  const verify = `return await agent("v", { agentType: "verifier", model: args.model, effort: "high", excludedProvider: "claude", excludedModel: "claude-opus-5-6" });`;
+  const same = fakePaseo({ models: familyHost });
+  await run(same, verify, { disabledProviders: codexOff, args: { model: 'claude/claude-opus-5-6[1m]' } }).catch(() => {});
+  assert.equal(same.children.length, 0);
+  assert.match(same.notifications[0].text, /phải dùng model khác bên tạo kết quả/);
+
+  const other = fakePaseo({ models: familyHost });
+  await run(other, verify, { disabledProviders: codexOff, args: { model: 'claude/claude-opus-5-5' } });
+  assert.deepEqual(other.children.map(({ request }) => request.config.provider), ['claude/claude-opus-5-5']);
+});
+
 test('model dự phòng không lấy ID không có phiên bản khi host còn ID có phiên bản, không theo thứ tự host', async (t) => {
   const claudeOnly = [{ provider: 'claude', available: true }, { provider: 'codex', available: false }];
   for (const { name, claude, launches } of [

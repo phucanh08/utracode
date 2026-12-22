@@ -28,6 +28,7 @@ function pickEffort(model: ListedModel, current?: string) {
 // Model dự phòng: bản mới nhất cùng dòng với model mặc định của host (model đó có thể là bản cũ), rồi cùng dòng với
 // model đang thay, rồi phiên bản cao nhất còn lại. Chỉ khi không ID nào có phiên bản mới giữ mặc định của host.
 function fallbackModel(models: ListedModel[], choices: ListedModel[], currentId: string) {
+  // Host không đánh dấu mặc định thì thứ tự host trả là thứ tự ưu tiên.
   const base = models.find((entry) => entry.isDefault) ?? choices[0];
   for (const id of [base?.id, currentId]) {
     if (!id) continue;
@@ -176,7 +177,7 @@ export function createWorkerModelResolver({ disabledProviders }: ResolverConfig 
     const why = disabled.size ? "provider còn lại đang tạm tắt hoặc không khả dụng" : "provider còn lại không khả dụng";
     if (first.config && excludedProvider && first.config.provider === excludedProvider) {
       // Chỉ tới được đây khi bên gọi chọn rõ provider trùng và đó là provider duy nhất còn bật.
-      if (excludedModel && first.config.model === excludedModel) {
+      if (excludedModel && sameModel(first.config.model, excludedModel)) {
         return { error: `Kiểm chứng cùng provider (${excludedProvider}) phải dùng model khác bên tạo kết quả. Chọn model khác "${excludedModel}" cho verifier.` };
       }
       return { ...first, excludedModel, sameProvider: true, notice: [first.notice, `Kiểm chứng cùng provider (${excludedProvider}) vì ${why}.`].filter(Boolean).join(" ") };
