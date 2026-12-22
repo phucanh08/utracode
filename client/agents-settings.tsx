@@ -221,7 +221,7 @@ function AgentEditor({ theme, layout, initial, saved, onSaved, onDeleted, onDupl
       {errors.provider ? <Notice theme={theme} tone="danger">{errors.provider}</Notice> : null}
       <Field
         theme={theme} label="Model mặc định" value={draft.model} onChangeText={(model) => set({ model })}
-        error={errors.model} readOnly={readOnly} placeholder="Ví dụ claude/claude-sonnet-5-5"
+        error={errors.model} readOnly={readOnly} placeholder="Ví dụ claude/sonnet (tên dòng = bản mới nhất)"
       />
       <Field
         theme={theme} label="Effort mặc định" value={draft.effort} onChangeText={(effort) => set({ effort })}

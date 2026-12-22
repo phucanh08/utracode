@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as nextImmediate, setTimeout as delay } from 'node:timers/promises';
@@ -19,7 +19,7 @@ import { workflowMetadataKey } from '../server/workflow/agents.ts';
 import { createRun, readResult, readRun, readSteps, runsRoot, updateRun } from '../server/workflow/run-store.ts';
 import { runWorkflow, sandboxFlags } from '../server/workflow/runner.ts';
 import { loadWorkflow, prepareWorkflow } from '../server/workflow/source.ts';
-import { agentProfiles, maxWorkerDepth, modeIds, roleOptions, withReferenceList, withToolRestrictions, noSubWorkersKey, worker, workerDepthKey, workerHandoff, workerSystemPrompt, workflowMaker } from '../shared/profiles.ts';
+import { agentProfiles, maxWorkerDepth, modeIds, roleOptions, withReferenceList, withToolRestrictions, noSubWorkersKey, worker, workerDepthKey, workerHandoff, workerSelection, workerSystemPrompt, workflowMaker } from '../shared/profiles.ts';
 import { agentReferences } from '../server/agent-references.generated.ts';
 
 const callerId = 'caller';
@@ -1310,7 +1310,8 @@ test('create_worker uses specialist defaults and accepts partial overrides', asy
     assert.ok(!defaults.isError, defaults.text);
     const defaultProfile = agentProfiles[role];
     const defaultConfig = fake.children.at(-1).request.config;
-    assert.equal(defaultConfig.provider, defaultProfile.provider + '/' + defaultProfile.model);
+    // Mặc định là tên dòng; Worker chạy ID mới nhất của dòng đó trên host giả.
+    assert.equal(defaultConfig.provider, role === 'verifier' ? 'codex/gpt-6.2-sol' : 'claude/claude-opus-5-5');
     assert.equal(defaultConfig.thinkingOptionId, defaultProfile.effort);
 
     const result = await create({ model, effort });
@@ -1524,7 +1525,7 @@ test('missing workflow default selects a same-provider model and ranks model and
       assert.equal(config.thinkingOptionId, effort);
       assert.deepEqual(fake.modelRequests, ['claude']);
       assert.ok(fake.notifications[0].text.includes(
-        `Đã dùng claude/${model} thay cho claude/claude-haiku-5-5 vì Model "claude-haiku-5-5" không hợp lệ`,
+        `Đã dùng claude/${model} thay cho claude/haiku vì Model "haiku" không hợp lệ`,
       ));
     });
   }
@@ -1556,7 +1557,7 @@ test('workflow default switches providers on unavailability or exhausted quota',
       assert.deepEqual(fake.modelRequests, ['codex']);
       assert.equal(fake.children[0].request.config.provider, 'codex/gpt-6.2-sol');
       assert.ok(fake.notifications[0].text.includes(
-        `Đã dùng codex/gpt-6.2-sol thay cho claude/claude-haiku-5-5 vì provider claude ${reason}`,
+        `Đã dùng codex/gpt-6.2-sol thay cho claude/haiku vì provider claude ${reason}`,
       ));
     });
   }
@@ -3089,7 +3090,7 @@ test('P6b: a default provider that is disabled switches to the other provider fo
   const switched = await execute(hooks, fake, main, 'create_worker', { title: 'V', task: 'Kiểm.', agent: 'verifier' });
   assert.ok(!switched.isError, switched.text);
   assert.match(fake.children[0].request.config.provider, /^claude\//);
-  assert.match(switched.text, /Đã dùng claude\/\S+ thay cho codex\/gpt-6\.2-sol vì provider codex đang tạm tắt/);
+  assert.match(switched.text, /Đã dùng claude\/\S+ thay cho codex\/sol vì provider codex đang tạm tắt/);
 
   await library.settings.saveDisabledProviders([]);
   const restored = await execute(hooks, fake, main, 'create_worker', { title: 'V2', task: 'Kiểm.', agent: 'verifier' });
@@ -3129,7 +3130,7 @@ test('P6b: create_workflow_maker with a disabled default provider switches provi
   const result = await execute(hooks, fake, main, 'create_workflow_maker', { task: 'Tìm workflow.' });
   assert.ok(!result.isError, result.text);
   assert.match(fake.children[0].request.config.provider, /^codex\//);
-  assert.match(result.text, /thay cho claude\/claude-sonnet-5-5 vì provider claude đang tạm tắt/);
+  assert.match(result.text, /thay cho claude\/sonnet vì provider claude đang tạm tắt/);
 });
 
 test('P6b: agent() in a script switches a disabled default provider and rejects an explicit disabled one', async () => {
@@ -3146,7 +3147,7 @@ test('P6b: agent() in a script switches a disabled default provider and rejects 
   assert.deepEqual(log.value.enabledProviders, ['claude']);
   assert.deepEqual(fake.children.map(({ request }) => request.config.provider.split('/')[0]), ['claude']);
   assert.match(fake.notifications[0].text, /Provider "codex" đang tạm tắt/);
-  assert.match(fake.notifications[0].text, /thay cho codex\/gpt-6\.2-sol vì provider codex đang tạm tắt/);
+  assert.match(fake.notifications[0].text, /thay cho codex\/sol vì provider codex đang tạm tắt/);
 
   // Bật lại: mặc định của verifier là codex như cũ và script thấy cả hai provider.
   const back = fakePaseo();
@@ -3981,4 +3982,241 @@ test('create_worker với workspaceId: chỉ Bot, tạo Worker ở workspace đ�
   assert.match((await execute(hooks, fake, child, 'create_worker', input)).text, /Chỉ Bot/);
   assert.match((await execute(hooks, fake, bot.agent, 'create_worker', { ...input, fork: true, agent: undefined })).text, /fork không dùng kèm workspaceId/);
   assert.equal(fake.children.length, 1);
+});
+
+// ---- Tên dòng model = bản mới nhất trên host; ID đầy đủ = ghim ----
+const allEfforts = ['low', 'medium', 'high'];
+const listed = (id, fields = {}) => ({ id, thinkingOptionIds: allEfforts, ...fields });
+// Danh sách cố ý xáo trộn thứ tự; isDefault của codex là bản cũ như host thật.
+const familyHost = {
+  codex: [
+    listed('gpt-6-astra'), listed('gpt-6.3-astra'), listed('gpt-6.2-astra'),
+    listed('gpt-6-sol'), listed('gpt-6.1-sol', { isDefault: true }), listed('gpt-6.2-sol'),
+    listed('gpt-6.4-sol', { isSelectable: false }), listed('gpt-6.1-terra'), listed('gpt-6-luna'),
+  ],
+  claude: [
+    listed('opus[1m]'), listed('claude-opus-4-20250514'), listed('claude-opus-5-6[1m]'),
+    listed('claude-opus-5-6', { isDefault: true }), listed('claude-opus-5'), listed('claude-opus-5-5'),
+    listed('claude-sonnet-5-6'), listed('claude-sonnet-5-10'), listed('claude-sonnet-5[1m]'),
+    listed('claude-haiku-4-5'), listed('claude-haiku-5-5'), listed('claude-fable-5-2'),
+  ],
+};
+const reversedHost = Object.fromEntries(Object.entries(familyHost).map(([id, models]) => [id, [...models].reverse()]));
+
+function familyFixture(t, models = familyHost) {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo({ models });
+  const main = { id: 'main', workspaceId, cwd: tmpdir(), metadata: {} };
+  const call = (name, input) => execute(hooks, fake, main, name, input);
+  const create = (input) => call('create_worker', { ...workerInput, ...input });
+  const launched = () => fake.children.at(-1).request;
+  return { hooks, fake, call, create, launched };
+}
+
+test('model tên dòng: create_worker chạy phiên bản cao nhất của dòng, so theo số và không theo thứ tự host', async (t) => {
+  for (const [name, models] of [['thứ tự A', familyHost], ['thứ tự đảo', reversedHost]]) {
+    await t.test(name, async (t) => {
+      const { create, launched } = familyFixture(t, models);
+      for (const [input, expected] of [
+        [{ provider: 'codex', model: 'astra' }, 'codex/gpt-6.3-astra'],
+        [{ model: 'codex/astra' }, 'codex/gpt-6.3-astra'],
+        // 6.4-sol không chọn được (isSelectable=false).
+        [{ provider: 'codex', model: 'sol' }, 'codex/gpt-6.2-sol'],
+        // Cùng phiên bản thì bản không có [1m]; 'opus[1m]' không có phiên bản; ngày phát hành không phải phiên bản.
+        [{ model: 'claude/opus' }, 'claude/claude-opus-5-6'],
+        // 5-10 mới hơn 5-6.
+        [{ provider: 'claude', model: 'sonnet' }, 'claude/claude-sonnet-5-10'],
+      ]) {
+        const result = await create({ ...input, effort: 'high' });
+        assert.ok(!result.isError, result.text);
+        assert.equal(launched().config.provider, expected, JSON.stringify(input));
+      }
+      // Tiêu đề Worker động dùng ID thật.
+      assert.equal(launched().title, 'Worker động · sonnet-5-10');
+    });
+  }
+});
+
+test('model ID đầy đủ được giữ nguyên dù host có bản mới hơn: tool, args của workflow và AGENT.md', async (t) => {
+  const library = await hostLibrary(t);
+  await library.agents.save({ ...customAgent, id: 'pinned-agent', provider: 'codex', model: 'gpt-6.2-astra', effort: 'high' }, false);
+  const { create, launched } = familyFixture(t);
+  for (const input of [{ provider: 'codex', model: 'gpt-6.2-astra', effort: 'high' }, { agent: 'pinned-agent' }, { model: 'claude/opus[1m]', effort: 'low' }]) {
+    const result = await create(input);
+    assert.ok(!result.isError, result.text);
+    assert.equal(launched().config.provider, input.model === 'claude/opus[1m]' ? 'claude/opus[1m]' : 'codex/gpt-6.2-astra', JSON.stringify(input));
+  }
+
+  const fake = fakePaseo({ models: familyHost });
+  const result = await run(fake, `return await agent("a", { ...args, includeProvider: true });`,
+    { args: { provider: 'codex', model: 'gpt-6-astra', effort: 'low' } });
+  assert.equal(result.value.model, 'gpt-6-astra');
+  assert.equal(fake.children[0].request.config.provider, 'codex/gpt-6-astra');
+});
+
+test('model tên dòng: agent() trong script trả ID thật; create_workflow_maker dùng bản mới nhất của mặc định', async (t) => {
+  const fake = fakePaseo({ models: familyHost });
+  const result = await run(fake, `
+    return [
+      await agent("mặc định", { includeProvider: true }),
+      await agent("chọn dòng", { model: "codex/astra", effort: "low", includeProvider: true }),
+    ];
+  `);
+  assert.deepEqual(result.value.map(({ provider, model }) => `${provider}/${model}`),
+    ['claude/claude-haiku-5-5', 'codex/gpt-6.3-astra']);
+  assert.deepEqual(fake.children.map(({ request }) => request.config.provider),
+    ['claude/claude-haiku-5-5', 'codex/gpt-6.3-astra']);
+
+  const { call, launched } = familyFixture(t);
+  const made = await call('create_workflow_maker', { task: 'Tìm workflow.' });
+  assert.ok(!made.isError, made.text);
+  assert.equal(launched().config.provider, 'claude/claude-sonnet-5-10');
+});
+
+test('tên dòng không có trên host: chọn rõ thì lỗi kèm lựa chọn; là mặc định của agent thì dùng dự phòng', async (t) => {
+  const { create, fake, launched } = familyFixture(t, {
+    ...familyHost, claude: familyHost.claude.filter(({ id }) => !id.includes('haiku')),
+  });
+  const explicit = await create({ provider: 'codex', model: 'nova', effort: 'high' });
+  assert.equal(explicit.isError, true);
+  assert.match(explicit.text, /Model "nova" không hợp lệ/);
+  assert.match(explicit.text, /- gpt-6\.3-astra: low, medium, high/);
+  assert.equal(fake.children.length, 0);
+
+  const fallback = await create({ agent: 'explorer' });
+  assert.ok(!fallback.isError, fallback.text);
+  // Bản mới nhất cùng dòng với model isDefault của claude.
+  assert.equal(launched().config.provider, 'claude/claude-opus-5-6');
+  assert.match(fallback.text, /Đã dùng claude\/claude-opus-5-6 thay cho claude\/haiku vì Model "haiku" không hợp lệ/);
+});
+
+test('bản mới nhất không hỗ trợ effort mặc định: vẫn chạy với effort hợp lệ và báo; effort truyền rõ sai thì lỗi', async (t) => {
+  for (const { name, haiku, effort } of [
+    { name: 'model có effort khác', haiku: { thinkingOptionIds: ['high', 'max'] }, effort: 'high' },
+    { name: 'model không có effort', haiku: { thinkingOptionIds: [] }, effort: undefined },
+  ]) {
+    await t.test(name, async (t) => {
+      const models = { ...familyHost, claude: [listed('claude-haiku-4-5'), listed('claude-haiku-6', haiku)] };
+      const { create, fake, launched } = familyFixture(t, models);
+      const result = await create({ agent: 'explorer' });
+      assert.ok(!result.isError, result.text);
+      assert.equal(launched().config.provider, 'claude/claude-haiku-6');
+      assert.equal(launched().config.thinkingOptionId, effort);
+      assert.match(result.text, /claude\/claude-haiku-6 không hỗ trợ effort "low"/);
+
+      const explicit = await create({ agent: 'explorer', effort: 'low' });
+      assert.equal(explicit.isError, true);
+      assert.match(explicit.text, /Effort "low" không hợp lệ cho model "claude-haiku-6"/);
+      assert.equal(fake.children.length, 1);
+
+      // Bước agent() của script cũng vậy, thông báo vào log run.
+      const script = fakePaseo({ models });
+      const value = await run(script, 'return await agent("Explore");');
+      assert.equal(value.value, 'Explore');
+      assert.equal(script.children[0].request.config.thinkingOptionId, effort);
+      assert.match(script.notifications[0].text, /không hỗ trợ effort "low"/);
+    });
+  }
+});
+
+test('tự chuyển provider và chạy lại sau 429: bản mới nhất cùng dòng với model isDefault, bỏ model đang lỗi', async (t) => {
+  const unavailable = fakePaseo({
+    models: familyHost,
+    availability: [{ provider: 'claude', available: false }, { provider: 'codex', available: true }],
+  });
+  await run(unavailable, 'return await agent("Explore");');
+  // isDefault là gpt-6.1-sol, host có gpt-6.2-sol.
+  assert.equal(unavailable.children[0].request.config.provider, 'codex/gpt-6.2-sol');
+
+  const limited = fakePaseo({
+    models: familyHost,
+    waitForFinish: ({ config }) => config.provider === 'claude/claude-haiku-5-5'
+      ? { status: 'error', error: 'HTTP 429' } : { status: 'idle', lastMessage: 'ok' },
+  });
+  await run(limited, 'return await agent("Explore");');
+  assert.deepEqual(limited.children.map(({ request }) => request.config.provider),
+    ['claude/claude-haiku-5-5', 'claude/claude-opus-5-6']);
+  assert.match(limited.notifications[0].text, /Đã dùng claude\/claude-opus-5-6 thay cho claude\/claude-haiku-5-5 vì HTTP 429/);
+
+  // Model đang lỗi chính là bản mới nhất của dòng isDefault: lấy bản liền trước, không lấy lại nó.
+  const newest = fakePaseo({
+    models: familyHost,
+    waitForFinish: ({ config }) => config.provider === 'codex/gpt-6.2-sol'
+      ? { status: 'error', error: 'HTTP 429' } : { status: 'idle', lastMessage: 'ok' },
+  });
+  await run(newest, 'return await agent("Explore", { agentType: "verifier" });');
+  assert.deepEqual(newest.children.map(({ request }) => request.config.provider),
+    ['codex/gpt-6.2-sol', 'codex/gpt-6.1-sol']);
+
+  // create_worker chỉ gợi ý; gợi ý dùng ID thật.
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo({ models: familyHost });
+  const { agent: main } = fake.register({ id: 'main', workspaceId, cwd: tmpdir(), status: 'idle', metadata: {} });
+  const result = await execute(hooks, fake, main, 'create_worker', { ...workerInput, agent: 'verifier' });
+  assert.ok(!result.isError, result.text);
+  const worker = fake.agents.get(fake.children[0].id);
+  setTurn(worker, null);
+  worker.agent.status = 'error';
+  worker.agent.lastError = 'HTTP 429 Too Many Requests';
+  const summary = await until(() => messagesTo(fake, main.id, /HTTP 429/)[0], 'worker rate-limit notification');
+  await until(() => worker.agent.metadata[notificationKey]?.notified, 'worker notification metadata');
+  assert.match(summary.text, /Model dự phòng được đề xuất: codex\/gpt-6\.1-sol, effort medium/);
+});
+
+test('excludedModel so bằng ID thật đã resolve, kể cả khi truyền tên dòng', async () => {
+  for (const [model, excludedModel] of [['opus', 'claude-opus-5-6'], ['claude-opus-5-6', 'claude/opus']]) {
+    const fake = fakePaseo({ models: familyHost });
+    await run(fake, `return await agent("v", args);`, {
+      disabledProviders: codexOff,
+      args: { provider: 'claude', model, effort: 'high', excludedProvider: 'claude', excludedModel },
+    });
+    assert.equal(fake.children.length, 0, model);
+    assert.match(fake.notifications[0].text, /phải dùng model khác bên tạo kết quả.*"claude-opus-5-6"/, model);
+  }
+
+  // Mặc định của verifier trùng model bên tạo kết quả: chọn model khác và cảnh báo nêu ID thật.
+  const fake = fakePaseo({ models: familyHost });
+  await run(fake, `return await agent("v", { agentType: "verifier", excludedProvider: "codex", excludedModel: "sol" });`,
+    { disabledProviders: () => ['claude'] });
+  assert.equal(fake.children[0].request.config.provider, 'codex/gpt-6.1-sol');
+  assert.match(fake.notifications[0].text, /bên tạo kết quả dùng gpt-6\.2-sol\)/);
+});
+
+test('mô tả tham số model của công cụ nêu tên dòng và chỉ ghim ID khi người dùng chỉ định', async (t) => {
+  const { hooks } = pluginHooks(t);
+  const fake = fakePaseo();
+  const opened = await hooks.get('agent.open.before')(
+    { request: { id: 'main', workspaceId, cwd: tmpdir(), metadata: {}, purpose: 'interactive', tools: [] } },
+    { paseo: fake.paseo },
+  );
+  for (const name of ['create_worker', 'create_workflow_maker']) {
+    const tool = opened.tools.find((entry) => entry.name === name);
+    assert.match(tool.input.shape.model.description, /tên dòng[\s\S]*ID đầy đủ[\s\S]*người dùng chỉ định/i, name);
+  }
+});
+
+test('mọi mặc định đi kèm dùng tên dòng, không ghim phiên bản trong mã nguồn và .utracode/', async () => {
+  const families = ['opus', 'sonnet', 'haiku', 'astra', 'sol'];
+  for (const [id, profile] of Object.entries(agentProfiles)) {
+    if (id !== worker.id) assert.ok(families.includes(profile.model), `${id}: ${profile.model}`);
+  }
+  const versioned = /(?<![a-z])(?:gpt-\d|claude-(?:opus|sonnet|haiku|fable)-\d)/;
+  const root = new URL('..', import.meta.url);
+  const files = ['index.server.ts', 'index.client.tsx'];
+  for (const directory of ['server', 'shared', 'client', '.utracode', 'scripts']) {
+    const entries = await readdir(new URL(directory + '/', root), { recursive: true, withFileTypes: true });
+    files.push(...entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)));
+  }
+  const found = [];
+  for (const file of files) {
+    const text = await readFile(file.startsWith('/') ? file : new URL(file, root), 'utf8');
+    for (const line of text.split('\n')) if (versioned.test(line)) found.push(`${file}: ${line.trim()}`);
+  }
+  assert.deepEqual(found, []);
+  // Quy tắc được nêu ở bảng chọn model, mẫu agent, mẫu workflow và hướng dẫn WorkFlow Maker.
+  const rule = /tên dòng[\s\S]*ID đầy đủ[\s\S]*người dùng chỉ định/i;
+  assert.match(workerSelection, rule);
+  assert.match(workflowMaker.systemPrompt, rule);
+  assert.match(await readFile(new URL('.utracode/agents/references/agent-template.md', root), 'utf8'), rule);
+  assert.match(await readFile(new URL('client/workflows-settings.tsx', root), 'utf8'), /model: "sonnet"/);
 });

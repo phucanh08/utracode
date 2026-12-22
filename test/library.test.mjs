@@ -94,10 +94,10 @@ test('file access refuses symlinks, oversized content and silent overwrite', asy
 test('bundled AGENT.md files parse to the generated profiles', async () => {
   assert.equal(Object.keys(agentProfiles).length, 11);
   const defaults = {
-    explorer: ['claude', 'claude-haiku-5-5', 'low'],
-    verifier: ['codex', 'gpt-6.2-sol', 'medium'],
-    'code-reviewer': ['claude', 'claude-opus-5-5', 'high'],
-    planner: ['claude', 'claude-opus-5-5', 'high'],
+    explorer: ['claude', 'haiku', 'low'],
+    verifier: ['codex', 'sol', 'medium'],
+    'code-reviewer': ['claude', 'opus', 'high'],
+    planner: ['claude', 'opus', 'high'],
   };
   for (const profile of Object.values(agentProfiles)) {
     const source = await readFile(new URL(`../.utracode/agents/${profile.id}/AGENT.md`, import.meta.url), 'utf8');
@@ -105,7 +105,7 @@ test('bundled AGENT.md files parse to the generated profiles', async () => {
     const { systemPrompt: expected, ...rest } = profile;
     assert.deepEqual(parsed, rest);
     assert.deepEqual([parsed.provider, parsed.model, parsed.effort],
-      defaults[profile.id] ?? ['claude', 'claude-sonnet-5-5', 'medium']);
+      defaults[profile.id] ?? ['claude', 'sonnet', 'medium']);
     // Only WorkFlow Maker gets the workflow template inserted when profiles are generated.
     if (profile.id === 'workflow-maker') assert.ok(expected.startsWith(systemPrompt.split('\n\n## Giới hạn công cụ')[0]));
     else assert.equal(systemPrompt, expected);

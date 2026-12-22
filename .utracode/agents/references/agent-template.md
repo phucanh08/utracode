@@ -7,8 +7,10 @@ tools: Read, Grep, Glob, Bash
 mode: bypass
 # Mặc định chạy (tuỳ chọn). Có thì create_worker và agent() không cần truyền lại; người dùng yêu cầu model cụ thể hoặc bên gọi tự chọn thì ghi đè.
 # Model mặc định không dùng được (không tồn tại, hết quota, bị limit) thì plugin tự chọn model khác.
+# `model` ghi tên dòng (opus, sonnet, haiku, astra, sol…) để luôn chạy bản mới nhất trên host.
+# Chỉ ghi ID đầy đủ có phiên bản khi người dùng chỉ định đúng phiên bản đó.
 provider: claude
-model: claude-sonnet-5-5
+model: sonnet
 effort: medium
 ---
 <system prompt dạng Markdown>

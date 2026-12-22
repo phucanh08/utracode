@@ -5,7 +5,7 @@ import type { PaseoAgent, PaseoApi } from "@getpaseo/client";
 import { defineAgentTool, type PluginServerContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { botStatusRpc, clearBotRpc, openBotRpc, saveBotProfileRpc, type BotRow } from "../../shared/bot.ts";
-import { agentProvider, pickThinking } from "../../shared/commands.ts";
+import { agentSelection } from "../../shared/commands.ts";
 import type { BotProfile, Settings } from "../library/settings.ts";
 
 // Bot là agent có ID trong danh sách bot.open đã ghi (`botAgents` trong settings) và không có agent cha.
@@ -57,7 +57,7 @@ Bạn là ${self} của người dùng. Bạn sống ngoài mọi project (thư 
 
 ## Giao việc project
 - Cùng host: tìm workspace bằng list_workspaces. Nên tạo worktree riêng bằng create_workspace (\`isolation: "worktree"\`, \`path\` là thư mục checkout) để Worker không ghi vào checkout người dùng đang mở, rồi gọi create_worker với \`workspaceId\` đó và handoff đầy đủ. Worker tạo kiểu này là Worker UtraCode thật, báo kết quả về cho bạn.
-- Host khác: create_workspace rồi create_agent với \`serverId\`, \`workspaceId\` và \`provider\` dạng \`provider/model\`.
+- Host khác: create_workspace rồi create_agent với \`serverId\`, \`workspaceId\` và \`provider\` dạng \`provider/model\`. create_agent không hiểu tên dòng (opus, astra…): lấy ID đầy đủ mới nhất của dòng từ list_models của host đó.
 - Lần đầu với một project, và mỗi khi người dùng yêu cầu: trình bày kế hoạch (host, workspace, provider/model, brief) và chờ người dùng đồng ý; ghi việc đã duyệt vào topic project. Push, deploy, xoá dữ liệu, tiêu tiền: luôn chờ người dùng nói "có" rõ ràng.
 
 ## An toàn
@@ -167,10 +167,8 @@ export function registerBotRpc(
       const dir = botDir(deps.dataDir);
       await mkdir(dir, { recursive: true, mode: 0o700 });
       const workspace = await paseo.workspaces.open({ cwd: dir });
-      const provider = agentProvider(await deps.settings.disabledProviders().catch(() => []));
-      const [providerId = "", ...model] = provider.split("/");
-      const models = await paseo.providers.listModels(providerId).then((result) => result.models, () => undefined);
-      const thinkingOptionId = pickThinking(models, model.join("/"));
+      const disabled = await deps.settings.disabledProviders().catch(() => []);
+      const config = await agentSelection(disabled, (provider) => paseo.providers.listModels(provider));
       const profile = await deps.settings.botProfile();
       // Ghi ID trước khi tạo để hook mở phiên đầu tiên đã nhận ra Bot.
       const id = randomUUID();
@@ -179,7 +177,7 @@ export function registerBotRpc(
       try {
         agent = await workspace.agents.create({
           agentId: id,
-          config: { provider, ...(thinkingOptionId ? { thinkingOptionId } : {}) },
+          config,
           title: profile.name || "Bot",
           metadata: { [botKey]: true },
         });

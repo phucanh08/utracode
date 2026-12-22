@@ -1,5 +1,6 @@
 import type { PaseoApi, PaseoProviderModelsResult } from "@getpaseo/client";
 import { modelProviderConflict, modelSelection, type AgentModelDefaults } from "../shared/library.ts";
+import { findModel, latestModel, parseModelId } from "../shared/models.ts";
 import { modeIds, workerSelection } from "../shared/profiles.ts";
 import { isLimitMessage } from "./auto-resume/classify.ts";
 
@@ -11,6 +12,17 @@ const cacheMs = 5 * 60_000;
 
 function effortsFor(model: ListedModel) {
   return model.thinkingOptionIds ?? model.thinkingOptions?.map(({ id }) => id) ?? [];
+}
+
+// Effort dùng được của model: effort đang có, mặc định của model, medium, rồi mức đầu tiên. Model không có effort thì undefined.
+function pickEffort(model: ListedModel, current?: string) {
+  const efforts = effortsFor(model);
+  return [
+    current,
+    model.thinkingOptions?.find((option) => option.isDefault)?.id,
+    model.defaultThinkingOptionId,
+    "medium",
+  ].find((id) => id && efforts.includes(id)) ?? efforts[0];
 }
 
 // Model khác có thể chạy được: hết giới hạn của gói, hoặc giới hạn tốc độ và quá tải của model này.
@@ -108,16 +120,12 @@ export function createWorkerModelResolver({ disabledProviders }: ResolverConfig 
       const choices = models.filter((entry) =>
         entry.isSelectable !== false && (provider !== current.provider || entry.id !== current.model),
       );
-      const model = choices.find((entry) => entry.isDefault) ?? choices[0];
+      // Bản mới nhất cùng dòng với model mặc định của host (model đó có thể là bản cũ); ID không có phiên bản thì giữ mặc định của host.
+      const base = models.find((entry) => entry.isDefault) ?? choices[0];
+      const family = base && parseModelId(base.id)?.family;
+      const model = (family ? latestModel(choices, family) : undefined) ?? choices.find((entry) => entry.isDefault) ?? choices[0];
       if (!model) continue;
-      const efforts = effortsFor(model);
-      const thinkingOptionId = [
-        current.thinkingOptionId,
-        model.thinkingOptions?.find((option) => option.isDefault)?.id,
-        model.defaultThinkingOptionId,
-        "medium",
-      ].find((id) => id && efforts.includes(id)) ?? efforts[0];
-      return { provider, model: model.id, thinkingOptionId, modeId: modeIds[provider][mode] };
+      return { provider, model: model.id, thinkingOptionId: pickEffort(model, current.thinkingOptionId), modeId: modeIds[provider][mode] };
     }
   }
 
@@ -146,7 +154,14 @@ export function createWorkerModelResolver({ disabledProviders }: ResolverConfig 
     const disabled = await disabledSet();
     const internal = { ...options, disabled };
     const first = await resolveExcluding(paseo, provider, model, effort, internal);
-    const { excludedProvider, excludedModel } = options;
+    const { excludedProvider } = options;
+    // Bên tạo kết quả có thể được ghi bằng tên dòng: so sánh và báo bằng ID thật trên provider của nó.
+    let { excludedModel } = options;
+    if (excludedModel && excludedProvider && (!first.config || first.config.provider === excludedProvider)) {
+      const name = modelSelection(excludedModel).model!;
+      const models = await listModels(paseo, excludedProvider as Provider).catch(() => []);
+      excludedModel = findModel(models, name)?.id ?? name;
+    }
     const explicit = provider !== undefined || model !== undefined;
     const why = disabled.size ? "provider còn lại đang tạm tắt hoặc không khả dụng" : "provider còn lại không khả dụng";
     if (first.config && excludedProvider && first.config.provider === excludedProvider) {
@@ -154,7 +169,7 @@ export function createWorkerModelResolver({ disabledProviders }: ResolverConfig 
       if (excludedModel && first.config.model === excludedModel) {
         return { error: `Kiểm chứng cùng provider (${excludedProvider}) phải dùng model khác bên tạo kết quả. Chọn model khác "${excludedModel}" cho verifier.` };
       }
-      return { ...first, sameProvider: true, notice: [first.notice, `Kiểm chứng cùng provider (${excludedProvider}) vì ${why}.`].filter(Boolean).join(" ") };
+      return { ...first, excludedModel, sameProvider: true, notice: [first.notice, `Kiểm chứng cùng provider (${excludedProvider}) vì ${why}.`].filter(Boolean).join(" ") };
     }
     if (!first.error || !excludedProvider || explicit) return first;
     // Không có lựa chọn rõ ràng và provider khác không dùng được: chạy cùng provider thay vì báo lỗi.
@@ -176,7 +191,7 @@ export function createWorkerModelResolver({ disabledProviders }: ResolverConfig 
         notes.push(`Không có model khác của ${excludedProvider}, nên kiểm chứng dùng cùng model ${excludedModel}.`);
       }
     }
-    return { ...second, config, sameProvider: true, notice: notes.filter(Boolean).join(" ") };
+    return { ...second, config, excludedModel, sameProvider: true, notice: notes.filter(Boolean).join(" ") };
   }
 
   async function resolveExcluding(
@@ -193,6 +208,7 @@ export function createWorkerModelResolver({ disabledProviders }: ResolverConfig 
     const useDefaults = provider === defaultProvider;
     const usesDefaultModel = !explicitSelection && !!defaultModel.model;
     model = requestedModel.model ?? (useDefaults ? defaultModel.model : undefined);
+    const callerEffort = effort;
     effort ??= useDefaults ? defaults?.effort : undefined;
     if (!provider) {
       return { error: `Cần truyền provider và model. Chọn codex hoặc claude và dùng list_models để xem model và effort hợp lệ.\n\n${workerSelection}` };
@@ -208,7 +224,9 @@ export function createWorkerModelResolver({ disabledProviders }: ResolverConfig 
     if (provider === excludedProvider && !explicitSelection) {
       // Mặc định trùng provider bị loại: dùng model mặc định của provider còn lại (cùng cơ chế dự phòng của model mặc định).
       const problems = await providerProblems(paseo, disabled);
-      const current: Selection = { provider, model, thinkingOptionId: effort ?? (requireEffort ? undefined : "medium") };
+      // Provider dùng được thì thông báo nêu ID thật của mặc định bị thay.
+      const models = problems.has(provider) ? [] : await listModels(paseo, provider).catch(() => []);
+      const current: Selection = { provider, model: findModel(models, model)?.id ?? model, thinkingOptionId: effort ?? (requireEffort ? undefined : "medium") };
       const config = await chooseAlternative(paseo, current, mode, excludedProvider, problems);
       if (config) {
         const reason = `verifier cần provider khác reviewer (${excludedProvider})`;
@@ -233,7 +251,7 @@ export function createWorkerModelResolver({ disabledProviders }: ResolverConfig 
         return { error: `Không lấy được danh sách model của ${provider}. ${String(error)}` };
       }
     }
-    const selected = models.find(({ id }) => id === model);
+    const selected = findModel(models, model);
     const reason = providerProblem ?? (!selected ? `Model "${model}" không hợp lệ.` : undefined);
     if (usesDefaultModel && reason) {
       const config = await chooseAlternative(paseo, current, mode, excludedProvider, problems);
@@ -242,10 +260,20 @@ export function createWorkerModelResolver({ disabledProviders }: ResolverConfig 
       return { error: `${reason} Không tìm được model dự phòng.${constraint}` };
     }
 
-    const { thinkingOptionId } = current;
-    if (!selected || !thinkingOptionId || !effortsFor(selected).includes(thinkingOptionId)) {
-      const error = reason ?? (!thinkingOptionId ? `Cần truyền effort cho model "${model}".` :
-        `Effort "${thinkingOptionId}" không hợp lệ cho model "${model}".`);
+    let { thinkingOptionId } = current;
+    let notice: string | undefined;
+    let supported = !!selected && !!thinkingOptionId && effortsFor(selected).includes(thinkingOptionId);
+    // Tên dòng trỏ sang bản mới có thể không còn effort mặc định: đổi sang effort của bản đó. Effort bên gọi truyền rõ thì giữ nguyên lỗi.
+    if (!supported && selected && selected.id !== model && callerEffort === undefined && thinkingOptionId) {
+      const adapted = pickEffort(selected);
+      notice = `Model ${displayModel({ provider, model: selected.id })} không hỗ trợ effort "${thinkingOptionId}", nên chạy với ${adapted ? `effort "${adapted}"` : "effort mặc định của provider"}.`;
+      thinkingOptionId = adapted;
+      supported = true;
+    }
+    if (!selected || !supported) {
+      const id = selected?.id ?? model;
+      const error = reason ?? (!thinkingOptionId ? `Cần truyền effort cho model "${id}".` :
+        `Effort "${thinkingOptionId}" không hợp lệ cho model "${id}".`);
       const choices = models.map((entry) => `- ${entry.id}: ${effortsFor(entry).join(", ") || "(không có effort)"}`);
       return { error: [
         error,
@@ -253,7 +281,7 @@ export function createWorkerModelResolver({ disabledProviders }: ResolverConfig 
         ...(choices.length ? choices : ["(Không có model.)"]),
       ].join("\n") };
     }
-    return { config: { ...current, model: selected.id, thinkingOptionId, modeId: modeIds[provider][mode] }, usesDefaultModel };
+    return { config: { ...current, model: selected.id, thinkingOptionId, modeId: modeIds[provider][mode] }, usesDefaultModel, notice };
   }
 
   return Object.assign(resolveWorkerModel, { suggestAlternative });

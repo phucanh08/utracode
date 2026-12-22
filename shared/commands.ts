@@ -1,4 +1,5 @@
 /** Slash command đi kèm (`.utracode/commands/*.md`): render prompt và chọn gửi/tạo. Thuần, không import client/server. */
+import { latestModel } from "./models.ts";
 
 export interface SlashCommandDefinition {
   name: string;
@@ -17,11 +18,12 @@ export function renderCommandPrompt(command: SlashCommandDefinition, args: strin
 
 // --- Chọn nhánh (chung cho mọi lệnh): chat có agent thì gửi, chat mới (draft) thì tạo agent mới. ---
 
-const mainProvider = "claude/claude-opus-5-5";
-const fallbackProvider = "codex/gpt-6.2-astra";
+// Tên dòng: agentSelection đổi sang ID mới nhất trước khi gọi API Paseo (API này không hiểu tên dòng).
+const mainProvider = "claude/opus";
+const fallbackProvider = "codex/astra";
 const preferredThinking = "high";
 
-/** Provider/model cho agent mới (giống Main). Claude bị tắt trong Settings thì dùng codex. */
+/** Provider/tên dòng cho agent mới (giống Main). Claude bị tắt trong Settings thì dùng codex. */
 export function agentProvider(disabledProviders: readonly string[]): string {
   return disabledProviders.includes("claude") && !disabledProviders.includes("codex") ? fallbackProvider : mainProvider;
 }
@@ -33,6 +35,30 @@ export function pickThinking(
 ): string | undefined {
   const options = models?.find((model) => model.id === modelId)?.thinkingOptions;
   return options?.some((option) => option.id === preferredThinking) ? preferredThinking : undefined;
+}
+
+type ListModels = (provider: string) => Promise<{
+  models?: readonly { id: string; isSelectable?: boolean | null; thinkingOptions?: readonly { id: string }[] | null }[] | null;
+  error?: string | null;
+}>;
+
+/** `config` để tạo agent mới: ID mới nhất của dòng trên host. Không lấy được thì báo lỗi, không tạo bằng tên dòng. */
+export async function agentSelection(
+  disabledProviders: readonly string[], listModels: ListModels,
+): Promise<{ provider: string; thinkingOptionId?: string }> {
+  const [providerId = "", family = ""] = agentProvider(disabledProviders).split("/");
+  const failed = (reason: string) => new Error(`Không lấy được danh sách model của ${providerId} nên chưa tạo agent. ${reason}`);
+  const result = await listModels(providerId).catch((error) => {
+    throw failed(String(error));
+  });
+  if (result.error || !result.models) throw failed(result.error ?? "Host chưa trả danh sách model.");
+  const model = latestModel(result.models, family);
+  if (!model) {
+    const ids = result.models.map(({ id }) => id).join(", ") || "(không có model)";
+    throw new Error(`Host không có model dòng "${family}" của ${providerId} nên chưa tạo agent. Model hiện có: ${ids}.`);
+  }
+  const thinkingOptionId = pickThinking(result.models, model.id);
+  return { provider: `${providerId}/${model.id}`, ...(thinkingOptionId ? { thinkingOptionId } : {}) };
 }
 
 /** Agent đang focus trong layout workspace, hoặc null (draft, terminal, file…). */

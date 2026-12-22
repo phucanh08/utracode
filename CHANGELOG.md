@@ -4,6 +4,12 @@ Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Bản phát hành
 
 ## [Unreleased]
 
+### Changed — `feat/model-moi-nhat`
+
+- Agent đi kèm, mẫu agent, mẫu script trong Settings, bảng chọn model, slash command và Bot dùng **tên dòng** (`opus`, `sonnet`, `haiku`, `astra`, `sol`) thay cho ID có phiên bản, nên luôn chạy bản mới nhất trên host. ID đầy đủ vẫn được giữ nguyên để ghim một phiên bản.
+- Khi tự chuyển provider hoặc chọn model dự phòng, plugin lấy bản mới nhất cùng dòng với model mặc định của host thay vì đúng model mặc định đó.
+- Slash command và Bot báo lỗi, không tạo agent, khi không lấy được danh sách model.
+
 ### Added — `feat/auto-resume` (release `v0.3.0`, 2026-12-10)
 
 - Main và Bot tự chạy tiếp sau khi lượt dừng vì hết giới hạn 5 giờ, giới hạn tuần hoặc API lỗi tạm thời, gồm cả lượt do heartbeat và schedule khởi động. Tab **Tự chạy tiếp** trong Settings có công tắc (bật mặc định) và danh sách agent đang chờ.
