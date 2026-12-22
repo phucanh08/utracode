@@ -51,7 +51,7 @@ export function latestModel<T extends ModelEntry>(models: readonly T[], family?:
       || left.model.id.localeCompare(right.model.id))[0]?.model;
 }
 
-/** `name` là tên dòng thì lấy bản mới nhất; không thì là ID đầy đủ (ghim) và phải khớp đúng. */
+/** `name` là tên dòng thì lấy bản mới nhất; không thì là ID đầy đủ (ghim), phải khớp đúng và chọn được. */
 export function findModel<T extends ModelEntry>(models: readonly T[], name: string): T | undefined {
-  return latestModel(models, name) ?? models.find(({ id }) => id === name);
+  return latestModel(models, name) ?? models.find(({ id, isSelectable }) => id === name && isSelectable !== false);
 }

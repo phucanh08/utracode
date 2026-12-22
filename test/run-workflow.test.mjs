@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { setImmediate as nextImmediate, setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 
@@ -4055,6 +4055,16 @@ test('model ID đầy đủ được giữ nguyên dù host có bản mới hơn
   assert.equal(fake.children[0].request.config.provider, 'codex/gpt-6-astra');
 });
 
+test('model ID đầy đủ mà host đánh dấu không chọn được thì báo lỗi, không tạo Worker', async (t) => {
+  const { create, fake } = familyFixture(t);
+  const result = await create({ provider: 'codex', model: 'gpt-6.4-sol', effort: 'high' });
+  assert.ok(result.isError, result.text);
+  assert.match(result.text, /Model "gpt-6\.4-sol" không hợp lệ/);
+  assert.match(result.text, /- gpt-6\.2-sol:/);
+  assert.doesNotMatch(result.text, /- gpt-6\.4-sol:/);
+  assert.equal(fake.children.length, 0);
+});
+
 test('model tên dòng: agent() trong script trả ID thật; create_workflow_maker dùng bản mới nhất của mặc định', async (t) => {
   const fake = fakePaseo({ models: familyHost });
   const result = await run(fake, `
@@ -4287,7 +4297,7 @@ test('mọi mặc định đi kèm dùng tên dòng, không ghim phiên bản tr
   }
   const found = [];
   for (const file of files) {
-    const text = await readFile(file.startsWith('/') ? file : new URL(file, root), 'utf8');
+    const text = await readFile(isAbsolute(file) ? file : new URL(file, root), 'utf8');
     for (const line of text.split('\n')) if (versioned.test(line)) found.push(`${file}: ${line.trim()}`);
   }
   assert.deepEqual(found, []);
