@@ -831,7 +831,7 @@ test('contribute(): hook thật tạo bản ghi, RPC đánh thức sau reload, l
       addHook(name, hook) { hooks.set(name, hook); return () => hooks.delete(name); },
     });
     const unlisten = daemon.listen((name, event) => hooks.get(name === 'turn' ? 'agent.turn.after' : 'agent.archive.after')(event, { paseo: daemon.paseo }));
-    const stop = () => { unlisten(); cleanup(); };
+    const stop = () => { unlisten(); return cleanup(); };
     t.after(stop);
     return { hooks, stop, call: (name, input = {}) => handlers.get(name)(input, { paseo: daemon.paseo }) };
   };
@@ -845,7 +845,8 @@ test('contribute(): hook thật tạo bản ghi, RPC đánh thức sau reload, l
   await until(async () => (status = await plugin.call('auto-resume.status')).waits.length);
   assert.equal(status.enabled, true);
   assert.deepEqual(status.waits.map(({ agentId, kind, phase }) => [agentId, kind, phase]), [['main', 'limit', 'waiting']]);
-  plugin.stop();
+  // Như Paseo: chờ cleanup xong rồi mới coi plugin đã dừng.
+  await plugin.stop();
   assert.equal(plugin.hooks.size, 0);
 
   const [stored] = JSON.parse(await readFile(file, 'utf8'));

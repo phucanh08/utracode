@@ -729,11 +729,12 @@ export default function contribute(server: PluginServerContext) {
 
   return () => {
     controller.abort();
-    autoResume.close();
     removeArchiveHook();
     removeTurnAfterHook();
     removeTurnBeforeHook();
     removeOpenHook();
     removeCreateHook();
+    // Paseo chờ cleanup trước khi dừng tiến trình plugin: ghi xong danh sách agent đang chờ chạy tiếp.
+    return autoResume.close();
   };
 }
