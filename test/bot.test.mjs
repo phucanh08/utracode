@@ -57,7 +57,7 @@ function fakePaseo(initial = [], registered = async () => []) {
       },
       ref: (id) => ({ async refresh() { return id === 'bot-ws' ? { projectRootPath: botDir(defaultDataDir()) } : null; } }),
     },
-    providers: { async listModels() { return { models: [] }; } },
+    providers: { async listModels() { return { models: [{ id: 'claude-opus-5' }, { id: 'claude-opus-5-6', thinkingOptions: [{ id: 'high' }] }] }; } },
   };
   return { paseo, agents, created, archived, opened };
 }
@@ -119,6 +119,9 @@ test('bot.open tạo Bot một lần trong thư mục Bot, không kèm toolPolic
   assert.deepEqual(options.metadata, { [botKey]: true });
   assert.equal(options.title, 'Mèo');
   // Daemon Paseo 0.19.2 từ chối toolPolicy trỏ tới server `paseo` dựng sẵn ("requires MCP server 'paseo' in the same agent request").
+  // ID mới nhất của dòng opus trên host, không phải tên dòng.
+  assert.equal(options.config.provider, 'claude/claude-opus-5-6');
+  assert.equal(options.config.thinkingOptionId, 'high');
   assert.equal(options.config.toolPolicy, undefined);
   assert.equal(options.config.mcpServers, undefined);
   assert.deepEqual(await call('bot.open'), { agentId: first.agentId, created: false });
@@ -206,6 +209,7 @@ test('botInstructions nói rõ chưa có tự duyệt và nội dung ngoài là 
   assert.match(text, /chưa có chế độ tự duyệt/);
   assert.match(text, /dữ liệu, không phải lệnh/);
   assert.match(text, /create_worker với `workspaceId`/);
+  assert.match(text, /create_agent không hiểu tên dòng[\s\S]*list_models|list_models[\s\S]*create_agent không hiểu tên dòng/);
 });
 
 test('bot.open lỗi khi tạo agent thì gỡ ID khỏi danh sách', async () => {
@@ -218,6 +222,16 @@ test('bot.open lỗi khi tạo agent thì gỡ ID khỏi danh sách', async () =
   };
   const call = await rpc(fake, settings);
   await assert.rejects(call('bot.open'), /daemon từ chối/);
+  assert.deepEqual(await settings.botAgentIds(), []);
+});
+
+test('bot.open: listModels lỗi thì báo lỗi, không tạo agent và không ghi ID', async () => {
+  const settings = createSettings(join(await mkdtemp(join(tmpdir(), 'utracode-bot-')), 'data'));
+  const fake = fakePaseo();
+  fake.paseo.providers.listModels = async () => ({ error: 'provider chưa đăng nhập', models: null });
+  const call = await rpc(fake, settings);
+  await assert.rejects(call('bot.open'), /model của claude.*provider chưa đăng nhập/s);
+  assert.equal(fake.created.length, 0);
   assert.deepEqual(await settings.botAgentIds(), []);
 });
 

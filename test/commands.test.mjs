@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import { parseCommandFile, parseCommandFiles } from '../scripts/command-file.mjs';
 import { bundledCommands } from '../shared/commands.generated.ts';
-import { agentProvider, focusedAgentId, pickThinking, renderCommandPrompt, runSlashCommand } from '../shared/commands.ts';
+import { agentProvider, agentSelection, focusedAgentId, pickThinking, renderCommandPrompt, runSlashCommand } from '../shared/commands.ts';
 
 const file = (fields = '', body = 'Prompt $ARGUMENTS') =>
   `---\ndescription: Mô tả\nargumentHint: "[x]"\n${fields}---\n${body}\n`;
@@ -128,10 +128,10 @@ test('runSlashCommand: lỗi send/create được ném ra để Paseo hiện toa
 });
 
 test('provider mặc định theo Main, tôn trọng provider bị tắt', () => {
-  assert.equal(agentProvider([]), 'claude/claude-opus-5-5');
-  assert.equal(agentProvider(['codex']), 'claude/claude-opus-5-5');
-  assert.equal(agentProvider(['claude']), 'codex/gpt-6.2-astra');
-  assert.equal(agentProvider(['claude', 'codex']), 'claude/claude-opus-5-5');
+  assert.equal(agentProvider([]), 'claude/opus');
+  assert.equal(agentProvider(['codex']), 'claude/opus');
+  assert.equal(agentProvider(['claude']), 'codex/astra');
+  assert.equal(agentProvider(['claude', 'codex']), 'claude/opus');
 });
 
 test('pickThinking: high khi model có, ngược lại để mặc định', () => {
@@ -145,4 +145,21 @@ test('pickThinking: high khi model có, ngược lại để mặc định', () 
   assert.equal(pickThinking(models, 'm3'), undefined);
   assert.equal(pickThinking(models, 'nope'), undefined);
   assert.equal(pickThinking(undefined, 'm1'), undefined);
+});
+
+const hostModels = {
+  claude: [{ id: 'claude-opus-5' }, { id: 'opus[1m]' }, { id: 'claude-opus-5-6', thinkingOptions: [{ id: 'high' }] }, { id: 'claude-opus-5-5' }],
+  codex: [{ id: 'gpt-6-astra' }, { id: 'gpt-6.3-astra', thinkingOptions: [{ id: 'low' }] }, { id: 'gpt-6.2-astra' }],
+};
+
+test('agentSelection: tạo agent bằng ID mới nhất của dòng, không gửi tên dòng cho Paseo', async () => {
+  const list = async (provider) => ({ models: hostModels[provider] });
+  assert.deepEqual(await agentSelection([], list), { provider: 'claude/claude-opus-5-6', thinkingOptionId: 'high' });
+  assert.deepEqual(await agentSelection(['claude'], list), { provider: 'codex/gpt-6.3-astra' });
+});
+
+test('agentSelection: listModels lỗi hoặc host thiếu dòng thì báo lỗi, không tạo bằng tên dòng', async () => {
+  await assert.rejects(agentSelection([], async () => { throw new Error('mất kết nối'); }), /model của claude.*mất kết nối/s);
+  await assert.rejects(agentSelection([], async () => ({ error: 'chưa đăng nhập', models: null })), /model của claude.*chưa đăng nhập/s);
+  await assert.rejects(agentSelection(['claude'], async () => ({ models: [{ id: 'gpt-6.2-sol' }] })), /dòng "astra".*gpt-6\.2-sol/s);
 });

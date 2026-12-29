@@ -287,7 +287,7 @@ type NotificationWatcher = ReturnType<typeof createNotificationWatchers>["notify
 
 const modelInput = {
   provider: z.string().trim().min(1).optional().describe("Provider chạy agent (codex hoặc claude). Có thể dùng mặc định của agent."),
-  model: z.string().trim().min(1).optional().describe("ID model, có thể dùng dạng provider/model hoặc dùng mặc định của agent."),
+  model: z.string().trim().min(1).optional().describe("Tên dòng (opus, sonnet, astra, sol…) để chạy bản mới nhất trên host; ID đầy đủ chỉ khi người dùng chỉ định phiên bản. Có thể dùng dạng provider/model hoặc dùng mặc định của agent."),
   effort: z.string().trim().min(1).optional().describe("Mức suy luận của model. Có thể dùng mặc định của agent. Worker động dùng medium nếu bỏ trống."),
 };
 
@@ -729,11 +729,12 @@ export default function contribute(server: PluginServerContext) {
 
   return () => {
     controller.abort();
-    autoResume.close();
     removeArchiveHook();
     removeTurnAfterHook();
     removeTurnBeforeHook();
     removeOpenHook();
     removeCreateHook();
+    // Paseo chờ cleanup trước khi dừng tiến trình plugin: ghi xong danh sách agent đang chờ chạy tiếp.
+    return autoResume.close();
   };
 }

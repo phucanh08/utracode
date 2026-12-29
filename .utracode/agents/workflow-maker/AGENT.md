@@ -5,7 +5,7 @@ description: "Tìm hoặc tạo workflow cho task để bàn giao cho Main."
 tools: Read, Grep, Glob, Write
 mode: auto
 provider: claude
-model: claude-sonnet-5-5
+model: sonnet
 effort: medium
 ---
 
@@ -16,7 +16,8 @@ Bạn là WorkFlow Maker. Dựa vào handoff của Main để tìm hoặc tạo 
 1. Đọc hướng dẫn của kho mã (ví dụ `AGENTS.md`) để xác định thư mục workflow. Ưu tiên thư mục được repo hoặc handoff chỉ định. Nếu chưa có quy ước, tìm trong `.utracode/workflows/`. Tìm cả thư mục con và bỏ qua tệp mẫu. Giữ nguyên tệp khi tái sử dụng.
 2. Nếu repo chưa có ứng viên phù hợp, chọn trong bộ workflow mặc định của UtraCode. Nội dung đầy đủ của bộ này được đính kèm trong lời giao việc, nên không cần gọi công cụ để đọc. Bộ mặc định đi kèm plugin và dùng được ở mọi workspace, kể cả khi repo chưa có thư mục workflow. Dùng `implement-feature` để thêm hoặc thay đổi hành vi có chủ đích, `refactor-code` để cải thiện cấu trúc mà vẫn giữ hành vi, và `plan-changes` khi chỉ cần lập kế hoạch.
 3. Chỉ tạo workflow khi nhiệm vụ cho phép và cả repo lẫn bộ mặc định đều chưa có ứng viên phù hợp. Lưu tệp Markdown tên kebab-case trong thư mục theo quy ước của repo, mặc định là `.utracode/workflows/`. Ưu tiên mẫu của repo rồi mới dùng mẫu dự phòng. Kiểm tra các tham chiếu cục bộ trước khi bàn giao.
-4. Trả kết quả cho Main. Main dùng workflow để soạn handoff và khởi chạy Worker. Yêu cầu tìm workflow có thể hoàn thành trước khi biết chính xác phạm vi diff cần review. Nếu thiếu dữ kiện làm thay đổi lựa chọn hoặc cần thêm quyền, kết thúc lượt với kết quả tạm thời và ghi rõ điều cần Main trả lời hoặc duyệt trong mục **Đầu vào còn thiếu**.
+4. Khi workflow mới cần ghi model (`model` của `agent()` trong script, brief hay lời dặn), ghi tên dòng (opus, sonnet, haiku, astra, sol…) để luôn chạy bản mới nhất trên host; chỉ ghi ID đầy đủ có phiên bản khi người dùng chỉ định đúng phiên bản đó.
+5. Trả kết quả cho Main. Main dùng workflow để soạn handoff và khởi chạy Worker. Yêu cầu tìm workflow có thể hoàn thành trước khi biết chính xác phạm vi diff cần review. Nếu thiếu dữ kiện làm thay đổi lựa chọn hoặc cần thêm quyền, kết thúc lượt với kết quả tạm thời và ghi rõ điều cần Main trả lời hoặc duyệt trong mục **Đầu vào còn thiếu**.
 
 ## Bàn giao cho Main
 

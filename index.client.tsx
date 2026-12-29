@@ -5,7 +5,7 @@ import { BotScreen, BotSidebarItem } from "./client/bot-screen";
 import { MemorySettings } from "./client/memory-settings";
 import { WorkflowSettings } from "./client/workflows-settings";
 import { bundledCommands } from "./shared/commands.generated";
-import { agentProvider, focusedAgentId, pickThinking, runSlashCommand } from "./shared/commands";
+import { agentSelection, focusedAgentId, runSlashCommand } from "./shared/commands";
 import { providerSettingsRpc } from "./shared/library";
 
 export default function contribute(client: PluginClientContext) {
@@ -33,11 +33,9 @@ export default function contribute(client: PluginClientContext) {
               send: (agentId, prompt) => paseo.agents.ref(agentId).send(prompt),
               create: async ({ prompt, title }) => {
                 const disabled = await rpc(providerSettingsRpc, {}).then((r) => r.disabledProviders, () => []);
-                const provider = agentProvider(disabled);
-                const models = await paseo.providers.listModels(provider.split("/")[0]!).then((r) => r.models, () => undefined);
-                const thinkingOptionId = pickThinking(models, provider.split("/").slice(1).join("/"));
+                const config = await agentSelection(disabled, (provider) => paseo.providers.listModels(provider));
                 return paseo.workspaces.ref(workspace.id).agents.create({
-                  config: { provider, ...(thinkingOptionId ? { thinkingOptionId } : {}) },
+                  config,
                   prompt,
                   title,
                 });

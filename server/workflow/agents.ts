@@ -163,6 +163,8 @@ export function createAgentPool(options: AgentPoolOptions) {
         excludedProvider: opts.excludedProvider, excludedModel: opts.excludedModel,
       });
       if (!launch.config) throw new Error(launch.error);
+      // ID thật của bên tạo kết quả (resolver đổi tên dòng khi phải kiểm chứng cùng provider).
+      const producerModel = ("excludedModel" in launch ? launch.excludedModel : undefined) ?? opts.excludedModel;
       const validator = opts.schema && z.fromJSONSchema(opts.schema);
       const systemPrompt = profile?.id && options.listReferences
         ? withReferenceList(profile.systemPrompt, profile.id, await options.listReferences(profile.id))
@@ -224,7 +226,7 @@ export function createAgentPool(options: AgentPoolOptions) {
           ++created;
           if (notice) log(`${prefix}: ${notice}`);
           if (sameProviderVerification) {
-            log(`sameProviderVerification: ${prefix} chạy cùng provider ${selection.provider}, model ${selection.model}${opts.excludedModel ? ` (bên tạo kết quả dùng ${opts.excludedModel})` : ""}. Độ độc lập thấp hơn.`);
+            log(`sameProviderVerification: ${prefix} chạy cùng provider ${selection.provider}, model ${selection.model}${producerModel ? ` (bên tạo kết quả dùng ${producerModel})` : ""}. Độ độc lập thấp hơn.`);
           }
           signal.addEventListener("abort", onAbort, { once: true });
           if (signal.aborted) return null;

@@ -174,8 +174,13 @@ export function createAutoResume(deps: Dependencies) {
   }
 
   // Sau close(), bản plugin mới giữ tệp.
+  // Lần ghi đang dở: close() chờ nó để plugin dừng không làm mất bản ghi vừa thêm.
+  let writing: Promise<void> = Promise.resolve();
   const save = async () => {
-    if (!closed) await store.save([...waits.values()]);
+    if (closed) return;
+    const written = store.save([...waits.values()]);
+    writing = writing.then(() => written).catch(() => {});
+    await written;
   };
 
   async function put(wait: Wait) {
@@ -533,10 +538,12 @@ export function createAutoResume(deps: Dependencies) {
     }),
     // Chờ các việc đang xếp hàng.
     settled: () => run(async () => {}),
+    // Trả về khi các lần ghi tệp đã bắt đầu xong; không chờ việc khác đang xếp hàng (gọi daemon, CLI).
     close() {
       closed = true;
       cancelTimer?.();
       cancelTimer = undefined;
+      return writing;
     },
   };
 }

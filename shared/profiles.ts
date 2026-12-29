@@ -7,13 +7,14 @@ export const workerToolName = "create_worker";
 export const workerSelection = [
   "Áp dụng bảng dưới đây cho mọi lần gọi agent, gồm Worker động, agent chuyên trách, WorkFlow Maker và bước agent() trong workflow script. Chọn theo độ khó, rủi ro và chi phí thực tế. Ưu tiên mức rẻ nhất đủ dùng và chọn provider khác agent tạo kết quả khi kiểm chứng.",
   "Agent có provider, model và effort mặc định trong AGENT.md thì không cần truyền lại; chỉ truyền khi người dùng yêu cầu model cụ thể hoặc bạn tự chọn khác mặc định. Agent không có mặc định, và Worker động, cần truyền provider, model và effort riêng. Dùng list_models để xem lựa chọn hợp lệ trên host.",
+  "model ghi tên dòng (opus, sonnet, haiku, astra, sol…) thì chạy bản mới nhất của dòng đó trên host; chỉ ghi ID đầy đủ có phiên bản khi người dùng chỉ định đúng phiên bản đó. Quy tắc này áp dụng cho create_worker, create_workflow_maker, agent() trong script, AGENT.md và workflow mới. Công cụ create_agent của Paseo không hiểu tên dòng: với nó dùng ID mới nhất lấy từ list_models.",
   "Kiểm chứng chéo: khi bên tạo kết quả dùng cùng provider với mặc định của verifier, ghi đè provider (kèm model và effort) của verifier. Với utracode:review-verify, đặt lựa chọn cho từng bước trong args.reviewer và args.verifier.",
   "Run workflow bị dừng hoặc cần sửa một bước: chạy lại bằng run_workflow với resumeFromRunId, các bước chưa đổi dùng cache. Kết quả workflow dài chỉ hiện bản xem trước; đọc phần còn lại bằng read_workflow_result theo runId và nextOffset. Dùng fork=true ở create_worker khi Worker con cần hội thoại gần nhất của bạn; fork mặc định cùng provider, chỉ sang provider khác khi bạn truyền rõ, và không kèm agent hay workflow.",
   "| Mức | Loại việc | Gợi ý |",
   "|---|---|---|",
-  "| Rẻ | Tìm kiếm, việc cơ học | `claude/claude-haiku-5-5` hoặc `codex/gpt-6.2-sol` (low) |",
-  "| Chuẩn | Viết/sửa code thông thường | `codex/gpt-6.2-sol` (medium), `claude/claude-sonnet-5-5` (medium) |",
-  "| Mạnh | Lỗi khó, kiến trúc | `codex/gpt-6.2-astra` (high), `claude/claude-opus-5-5` (high) |",
+  "| Rẻ | Tìm kiếm, việc cơ học | `claude/haiku` hoặc `codex/sol` (low) |",
+  "| Chuẩn | Viết/sửa code thông thường | `codex/sol` (medium), `claude/sonnet` (medium) |",
+  "| Mạnh | Lỗi khó, kiến trúc | `codex/astra` (high), `claude/opus` (high) |",
 ].join("\n");
 
 export const readAgentReferenceToolName = "read_agent_reference";

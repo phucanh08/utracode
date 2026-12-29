@@ -1,8 +1,19 @@
 # Changelog
 
-Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Bản phát hành là GitHub release theo tag (`v0.1.0` ở `f61d90b`, `v0.2.0`, `v0.2.1` ở nhánh `feat/bot-memory`, `v0.3.0` ở nhánh `feat/auto-resume`; `v0.2.0` không mở được Bot, dùng `v0.2.1`); `package.json` vẫn ở `0.0.0`. Các thay đổi gom theo pull request đã merge vào `main`. Nội dung tóm từ `git log`.
+Theo [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Bản phát hành là GitHub release theo tag (`v0.1.0` ở `f61d90b`, `v0.2.0`, `v0.2.1` ở nhánh `feat/bot-memory`, `v0.3.0` ở nhánh `feat/auto-resume`, `v0.4.0` ở nhánh `feat/model-moi-nhat`; `v0.2.0` không mở được Bot, dùng `v0.2.1`); `package.json` vẫn ở `0.0.0`. Các thay đổi gom theo pull request đã merge vào `main`. Nội dung tóm từ `git log`.
 
 ## [Unreleased]
+
+### Changed — `feat/model-moi-nhat` (release `v0.4.0`, 2026-12-29)
+
+- Agent đi kèm, mẫu agent, mẫu script trong Settings, bảng chọn model, slash command và Bot dùng **tên dòng** (`opus`, `sonnet`, `haiku`, `astra`, `sol`) thay cho ID có phiên bản, nên luôn chạy bản mới nhất trên host. ID đầy đủ vẫn được giữ nguyên để ghim một phiên bản.
+- Khi tự chuyển provider hoặc chọn model dự phòng, plugin lấy bản mới nhất cùng dòng với model mặc định của host thay vì đúng model mặc định đó.
+- Verifier chạy cùng provider vì provider kia không khả dụng hoặc hết quota cũng chọn model khác bên tạo kết quả khi còn lựa chọn (trước đây chỉ khi provider kia bị tắt).
+- Slash command và Bot báo lỗi, không tạo agent, khi không lấy được danh sách model.
+
+### Fixed — `feat/model-moi-nhat` (release `v0.4.0`, 2026-12-29)
+
+- Dừng hoặc nạp lại plugin ngay sau khi một lượt dính limit không còn làm mất bản ghi chờ chạy tiếp: cleanup chờ ghi xong `auto-resume.json`.
 
 ### Added — `feat/auto-resume` (release `v0.3.0`, 2026-12-10)
 
